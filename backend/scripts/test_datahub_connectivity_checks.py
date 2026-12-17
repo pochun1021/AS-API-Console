@@ -76,11 +76,19 @@ def test_t01_t10_t11_direct_and_empty_list(hub, monkeypatch, capsys):
     code, output = run_cli(monkeypatch, capsys, settings)
     assert code == 0 and all(f"{stage} PASS" in output for stage in diagnostic.STAGES)
     assert "records=0" in output and "shell_exit=0" in output
-    assert state["seen"][1][0:2] == ("POST", "/token")
-    assert json.loads(state["seen"][1][3]) == {"clientId": "fixture-id", "clientSecret": "fixture-secret"}
-    assert state["seen"][2][2]["Authorization"] == "Bearer fixture-token"
-    assert b"systemName=opendatacenter" in state["seen"][2][3]
-    assert b"object=%2Fread%2Fnotfinish.json" in state["seen"][2][3]
+    assert state["seen"][0][0:2] == ("POST", "/token")
+    assert state["seen"][0][2]["Content-Type"] == "application/json"
+    assert json.loads(state["seen"][0][3]) == {"clientId": "fixture-id", "clientSecret": "fixture-secret"}
+    assert state["seen"][1][2]["Authorization"] == "Bearer fixture-token"
+    assert b"systemName=opendatacenter" in state["seen"][1][3]
+    assert b"object=%2Fread%2Fnotfinish.json" in state["seen"][1][3]
+
+
+def test_list_allows_empty_strings_except_sso(hub, monkeypatch, capsys):
+    state, settings = hub
+    state["list"] = [{"sso": "001", "name": "", "phone": "", "email": "", "instName": ""}]
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 0 and "C06 PASS records=1" in output
 
 
 def test_t02_t19_compare_proxy_failure(hub, monkeypatch, capsys):
@@ -92,22 +100,32 @@ def test_t02_t19_compare_proxy_failure(hub, monkeypatch, capsys):
     code, output = run_cli(monkeypatch, capsys, settings, "--compare")
     assert code == 1 and "MODE direct" in output and "MODE default probe-only" in output
     assert "C06 PASS" in output and "MODE default probe-only" in output
-    assert "C03 FAIL TCP_CONNECTION_FAILURE" in output
-    assert len(state["seen"]) == 3  # default probe never sends credentials
+    assert "C03 FAIL NETWORK_ERROR" in output
+    assert len(state["seen"]) == 2  # failed proxy never reaches the local fixture
+
+
+def test_compare_probe_accepts_unauthenticated_http_response(hub, monkeypatch, capsys):
+    state, settings = hub
+    for key in diagnostic.PROXIES:
+        monkeypatch.delenv(key, raising=False)
+    code, output = run_cli(monkeypatch, capsys, settings, "--compare")
+    assert code == 0 and "C03 PASS http=401 credential-free probe" in output
+    assert [request[0] for request in state["seen"]] == ["POST", "GET", "GET"]
+    assert state["seen"][2][1] == "/token" and not state["seen"][2][3]
 
 
 def test_t03_dns_failure(hub, monkeypatch, capsys):
     _, settings = hub
-    monkeypatch.setattr(diagnostic, "dns_tcp", lambda *_: ("FAIL", "DNS_FAILURE"))
+    monkeypatch.setattr(diagnostic, "dns_tcp", lambda *_: ("FAIL", "DNS_ERROR"))
     code, output = run_cli(monkeypatch, capsys, settings)
-    assert code == 1 and "C02 FAIL DNS_FAILURE" in output and "C03 SKIP" in output
+    assert code == 1 and "C02 FAIL DNS_ERROR" in output and "C03 SKIP" in output
 
 
 def test_t04_tcp_failure(hub, monkeypatch, capsys):
     _, settings = hub
-    monkeypatch.setattr(diagnostic, "dns_tcp", lambda *_: ("FAIL", "TCP_CONNECTION_FAILURE"))
+    monkeypatch.setattr(diagnostic, "dns_tcp", lambda *_: ("FAIL", "NETWORK_ERROR"))
     code, output = run_cli(monkeypatch, capsys, settings)
-    assert code == 1 and "C02 FAIL TCP_CONNECTION_FAILURE" in output
+    assert code == 1 and "C02 FAIL NETWORK_ERROR" in output
 
 
 def test_t05_tls_verification_failure(hub, monkeypatch, capsys):
@@ -133,7 +151,7 @@ def test_t05_tls_verification_failure(hub, monkeypatch, capsys):
         try:
             settings.datahub_token_url = f"https://127.0.0.1:{server.server_port}/token"
             code, output = run_cli(monkeypatch, capsys, settings)
-            assert code == 1 and "C03 FAIL TLS_FAILURE" in output and "curl_exit=60" in output
+            assert code == 1 and "C03 FAIL TLS_ERROR" in output and "curl_exit=60" in output
         finally:
             server.shutdown()
             server.server_close()
@@ -148,24 +166,30 @@ def test_t06_request_timeout(hub, monkeypatch, capsys):
 
 
 @pytest.mark.parametrize(("token_status", "token", "reason"), [
-    (401, {"errMsg": "bad"}, "AUTHENTICATION_FAILURE"),
-    (403, {"errMsg": "bad"}, "AUTHORIZATION_FAILURE"),
+    (401, {"errMsg": "bad"}, "AUTH_ERROR"),
+    (403, {"errMsg": "bad"}, "AUTH_ERROR"),
     (200, {"errMsg": "bad"}, "API_ERROR"),
-    (200, {"notToken": "x"}, "INVALID_RESPONSE"),
-    (200, b"not-json", "INVALID_RESPONSE"),
+    (200, {"notToken": "x"}, "TOKEN_MISSING"),
+    (200, {"accessToken": ""}, "TOKEN_MISSING"),
+    (200, {"accessToken": None}, "TOKEN_MISSING"),
+    (200, b"not-json", "INVALID_JSON"),
 ])
 def test_t07_t08_token_failures(hub, monkeypatch, capsys, token_status, token, reason):
     state, settings = hub
     state.update(token_status=token_status, token=token)
     code, output = run_cli(monkeypatch, capsys, settings)
-    assert code == 1 and f"C04 FAIL {reason}" in output and "C05 SKIP" in output
+    stage = "C03" if token_status in {401, 403} else "C04"
+    assert code == 1 and f"{stage} FAIL {reason}" in output and "C05 SKIP" in output
+    assert len(state["seen"]) == 1
 
 
 @pytest.mark.parametrize(("list_status", "listing", "reason"), [
-    (403, {"errMsg": "OPA denied"}, "AUTHORIZATION_FAILURE"),
-    (200, {"errMsg": "OPA denied"}, "API_ERROR"),
-    (200, b"not-json", "INVALID_RESPONSE"),
-    (200, [{"sso": "001"}], "INVALID_RESPONSE"),
+    (403, {"errMsg": "OPA denied"}, "AUTH_ERROR"),
+    (200, {"errMsg": "OPA denied"}, "LIST_API_ERROR"),
+    (200, b"not-json", "INVALID_JSON"),
+    (200, {"items": []}, "INVALID_LIST_RESPONSE"),
+    (200, [{"sso": "001"}], "INVALID_LIST_RESPONSE"),
+    (200, [{"sso": "001", "name": "", "phone": None, "email": "", "instName": ""}], "INVALID_LIST_RESPONSE"),
 ])
 def test_t09_t12_t13_list_failures(hub, monkeypatch, capsys, list_status, listing, reason):
     state, settings = hub
@@ -178,9 +202,9 @@ def test_t14_missing_credentials(hub, monkeypatch, capsys):
     state, settings = hub
     settings.datahub_client_secret = None
     code, output = run_cli(monkeypatch, capsys, settings)
-    assert code == 1 and "C04 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET" in output
+    assert code == 1 and "C01 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET" in output
     assert "提示：請檢查 ENV_FILE" in output
-    assert len(state["seen"]) == 1
+    assert len(state["seen"]) == 0
 
 
 def test_missing_configuration_lists_each_field_without_values(hub, monkeypatch, capsys):
@@ -194,8 +218,8 @@ def test_missing_configuration_lists_each_field_without_values(hub, monkeypatch,
     assert all(f"missing={name}" in output for name in
                ("DATAHUB_LIST_URL", "DATAHUB_CLIENT_ID", "DATAHUB_CLIENT_SECRET"))
     assert "invalid=DATAHUB_LIST_METHOD" in output
-    assert "C05 SKIP C04 prerequisite" in output
-    assert len(state["seen"]) == 1
+    assert "C05 SKIP C01 prerequisite" in output
+    assert len(state["seen"]) == 0
 
 
 def test_bad_list_reports_field_without_personal_data(hub, monkeypatch, capsys):
@@ -203,9 +227,9 @@ def test_bad_list_reports_field_without_personal_data(hub, monkeypatch, capsys):
     state["list"] = [{"sso": "private-sso", "name": "private-name"}]
     code, output = run_cli(monkeypatch, capsys, settings)
     assert code == 1
-    assert "C06 FAIL INVALID_RESPONSE item=0 field=phone expected=string" in output
+    assert "C06 FAIL INVALID_LIST_RESPONSE item=0 field=phone expected=string" in output
     assert "private-sso" not in output and "private-name" not in output
-    assert "提示：請核對 JSON" in output
+    assert "提示：請核對名單" in output
 
 
 def test_production_rejects_cleartext_urls(hub, monkeypatch, capsys):
@@ -275,12 +299,12 @@ def test_default_mode_and_post_method(hub, monkeypatch, capsys):
     settings.datahub_list_method = "POST"
     code, output = run_cli(monkeypatch, capsys, settings, "--default")
     assert code == 0 and "MODE default" in output
-    assert state["seen"][2][0] == "POST"
+    assert state["seen"][1][0] == "POST"
 
 
 def test_timeout_classification_requires_evidence():
     assert diagnostic.classify(28, 0, [0, 0, 0, 0, 1], 1, 1) == "TIMEOUT_UNDETERMINED"
-    assert diagnostic.classify(28, 0, [0.1, 0, 0, 0, 1], 1, 5) == "CONNECTION_TIMEOUT"
+    assert diagnostic.classify(28, 0, [0.1, 0, 0, 0, 1], 1, 5) == "TCP_TIMEOUT"
     assert diagnostic.classify(28, 0, [0, 0.1, 0, 0, 1], 1, 5) == "REQUEST_TIMEOUT"
 
 

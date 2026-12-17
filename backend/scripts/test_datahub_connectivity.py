@@ -31,18 +31,22 @@ FIELDS = ("sso", "name", "phone", "email", "instName")
 HINTS = {
     "MISSING_DEPENDENCY": "請確認 curl、Python 3.12 與 Backend 依賴已安裝；curl 須支援診斷時間欄位",
     "MISSING_CONFIGURATION": "請檢查 ENV_FILE 指向的設定檔與列出的變數；不需在命令列提供憑證",
-    "DNS_FAILURE": "請檢查目標主機名稱、DNS 解析與執行環境的 DNS 設定",
-    "TCP_CONNECTION_FAILURE": "請檢查目標 IP/port、防火牆與執行環境的網路路徑",
+    "DNS_ERROR": "請檢查目標主機名稱、DNS 解析與執行環境的 DNS 設定",
+    "NETWORK_ERROR": "請檢查目標 IP/port、防火牆與執行環境的網路路徑",
     "PROXY_FAILURE": "請檢查此執行使用者的 Proxy/NO_PROXY 設定及 Proxy 可達性",
-    "TLS_FAILURE": "請檢查憑證信任鏈、主機名稱與系統時間；不要使用 --insecure",
-    "CONNECTION_TIMEOUT": "DNS 已解析但尚未建立 TCP；請檢查路由、防火牆與 connect timeout",
+    "TLS_ERROR": "請檢查憑證信任鏈、主機名稱與系統時間；不要使用 --insecure",
+    "TCP_TIMEOUT": "DNS 已解析但尚未建立 TCP；請檢查路由、防火牆與 connect timeout",
     "REQUEST_TIMEOUT": "TCP 已建立但未在期限內收到 HTTP 首次回應；請檢查服務或 total timeout",
     "TIMEOUT_UNDETERMINED": "現有時間資訊不足以定位；請比對 DNS、TCP、TLS 與首次回應的累積時間",
     "HTTP_ERROR": "已收到 HTTP 回應；請依狀態碼檢查端點、方法及服務狀態",
     "AUTHENTICATION_FAILURE": "請檢查 DataHub Client ID/Secret 或 Token 是否有效；不要印出憑證",
     "AUTHORIZATION_FAILURE": "請檢查 DataHub 系統名稱、名單端點及授權範圍",
     "API_ERROR": "服務已回應應用錯誤；請向 DataHub 管理者核對 API 契約與授權",
-    "INVALID_RESPONSE": "請核對 JSON、accessToken 或名單陣列及必要欄位的回傳契約",
+    "INVALID_JSON": "請核對 API 是否回傳有效 JSON；不輸出回應內容",
+    "TOKEN_MISSING": "請核對 Token API 的 accessToken 欄位及正式回應契約",
+    "INVALID_LIST_RESPONSE": "請核對名單陣列及必要欄位的回傳契約",
+    "AUTH_ERROR": "請檢查 DataHub 憑證或 Token 的授權狀態",
+    "LIST_API_ERROR": "請核對名單端點、權限及回應契約",
 }
 
 
@@ -86,14 +90,14 @@ def dns_tcp(host: str, port: int, timeout: float) -> tuple[str, str]:
         return "FAIL", "TIMEOUT_UNDETERMINED DNS lookup"
     addresses = resolved[0]
     if not addresses:
-        return "FAIL", "DNS_FAILURE"
+        return "FAIL", "DNS_ERROR"
     for address in addresses:
         try:
             with socket.create_connection((address, port), timeout=timeout):
                 return "PASS", f"resolved={','.join(addresses)} connected={address}"
         except OSError:
             pass
-    return "FAIL", f"TCP_CONNECTION_FAILURE resolved={','.join(addresses)}"
+    return "FAIL", f"NETWORK_ERROR resolved={','.join(addresses)}"
 
 
 def classify(exit_code: int, status: int, timing: list[float], connect: float, total: float) -> str:
@@ -102,19 +106,19 @@ def classify(exit_code: int, status: int, timing: list[float], connect: float, t
     if exit_code in {5, 67}:
         return "PROXY_FAILURE"
     if exit_code == 6:
-        return "DNS_FAILURE"
+        return "DNS_ERROR"
     if exit_code == 7:
-        return "TCP_CONNECTION_FAILURE"
+        return "NETWORK_ERROR"
     if exit_code in {35, 51, 58, 60}:
-        return "TLS_FAILURE"
+        return "TLS_ERROR"
     if exit_code == 28:
         dns, tcp, _, first, elapsed = timing
         if tcp > 0 and first == 0:
             return "REQUEST_TIMEOUT"
         if dns > 0 and tcp == 0 and connect < total and connect - 0.1 <= elapsed < total - 0.1:
-            return "CONNECTION_TIMEOUT"
+            return "TCP_TIMEOUT"
         return "TIMEOUT_UNDETERMINED"
-    return "API_ERROR"
+    return "NETWORK_ERROR"
 
 
 def request(url: str, mode: str, connect: float, total: float, *,
@@ -140,7 +144,7 @@ def request(url: str, mode: str, connect: float, total: float, *,
         if token is not None:
             # A Bearer token must not inject curl configuration directives.
             if not token or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/=" for c in token):
-                return 0, "INVALID_RESPONSE", None
+                return 0, "TOKEN_MISSING", None
             config.append(f'header = "Authorization: Bearer {token}"')
         if form is not None:
             config += ['header = "Content-Type: application/x-www-form-urlencoded"',
@@ -175,22 +179,22 @@ def request(url: str, mode: str, connect: float, total: float, *,
         try:
             return status, "", json.loads(response_file.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError):
-            return status, "INVALID_RESPONSE", None
+            return status, "INVALID_JSON", None
 
 
 def validate_list(payload: object) -> tuple[str, int]:
     if isinstance(payload, dict) and "errMsg" in payload:
-        return "API_ERROR list errMsg", 0
+        return "LIST_API_ERROR list errMsg", 0
     if not isinstance(payload, list):
-        return "INVALID_RESPONSE expected=array", 0
+        return "INVALID_LIST_RESPONSE expected=array", 0
     for index, item in enumerate(payload):
         if not isinstance(item, dict):
-            return f"INVALID_RESPONSE item={index} expected=object", 0
+            return f"INVALID_LIST_RESPONSE item={index} expected=object", 0
         for field in FIELDS:
             if not isinstance(item.get(field), str):
-                return f"INVALID_RESPONSE item={index} field={field} expected=string", 0
+                return f"INVALID_LIST_RESPONSE item={index} field={field} expected=string", 0
         if not item["sso"].strip():
-            return f"INVALID_RESPONSE item={index} field=sso expected=non-empty-string", 0
+            return f"INVALID_LIST_RESPONSE item={index} field=sso expected=non-empty-string", 0
     return "", len(payload)
 
 
@@ -222,6 +226,8 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
         report(results, "C01", "FAIL", "MISSING_CONFIGURATION missing=DATAHUB_TOKEN_URL")
     elif not allowed_endpoint(settings, token_url):
         report(results, "C01", "FAIL", "MISSING_CONFIGURATION invalid=DATAHUB_TOKEN_URL (URL/HTTPS)")
+    elif not probe_only and (issues := configuration_issues(settings)):
+        report(results, "C01", "FAIL", "MISSING_CONFIGURATION " + ", ".join(issues))
     else:
         report(results, "C01", "PASS", f"curl available; mode={mode}")
     if results["C01"] == "FAIL":
@@ -235,11 +241,17 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
         for stage in STAGES[2:]:
             report(results, stage, "SKIP", "C02 prerequisite")
         return results
-    http, error, _ = request(token_url, mode, connect, total)
-    if http and error in {"", "HTTP_ERROR", "INVALID_RESPONSE"}:
-        report(results, "C03", "PASS", f"http={http}; application status checked separately")
+    if probe_only:
+        http, error, payload = request(token_url, mode, connect, total)
     else:
-        report(results, "C03", "FAIL", error or "API_ERROR")
+        http, error, payload = request(token_url, mode, connect, total, method="POST",
+                                       body={"clientId": settings.datahub_client_id,
+                                             "clientSecret": settings.datahub_client_secret})
+    if http and (error in {"", "INVALID_JSON"} or probe_only and error == "HTTP_ERROR"):
+        report(results, "C03", "PASS", f"http={http}" + (" credential-free probe" if probe_only else ""))
+    else:
+        category = "AUTH_ERROR" if http in {401, 403} else error or "NETWORK_ERROR"
+        report(results, "C03", "FAIL", f"{category} http={http}")
         for stage in STAGES[3:]:
             report(results, stage, "SKIP", "C03 prerequisite")
         return results
@@ -247,23 +259,15 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
         for stage in STAGES[3:]:
             report(results, stage, "SKIP", "compare uses credential-free default probe")
         return results
-    issues = configuration_issues(settings)
-    if issues:
-        report(results, "C04", "FAIL", "MISSING_CONFIGURATION " + ", ".join(issues))
-        for stage in STAGES[4:]:
-            report(results, stage, "SKIP", "C04 prerequisite")
-        return results
     method = (settings.datahub_list_method or "").strip().upper() or "GET"
-    http, error, payload = request(token_url, mode, connect, total, method="POST",
-                                   body={"clientId": settings.datahub_client_id,
-                                         "clientSecret": settings.datahub_client_secret})
     if error:
-        category = "AUTHENTICATION_FAILURE" if http == 401 else "AUTHORIZATION_FAILURE" if http == 403 else error
-        report(results, "C04", "FAIL", f"{category} http={http}")
+        report(results, "C04", "FAIL", f"{error} http={http}")
     elif isinstance(payload, dict) and "errMsg" in payload:
         report(results, "C04", "FAIL", "API_ERROR token errMsg")
     elif not isinstance(payload, dict) or not isinstance(payload.get("accessToken"), str) or not payload["accessToken"].strip():
-        report(results, "C04", "FAIL", "INVALID_RESPONSE missing accessToken")
+        payload_type = "object" if isinstance(payload, dict) else type(payload).__name__
+        field_type = type(payload.get("accessToken")).__name__ if isinstance(payload, dict) else "absent"
+        report(results, "C04", "FAIL", f"TOKEN_MISSING payload_type={payload_type} accessToken_type={field_type}")
     else:
         report(results, "C04", "PASS")
     if results["C04"] == "FAIL":
@@ -274,13 +278,13 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
             "action": "GET", "object": "/read/notfinish.json"}
     http, error, listing = request(list_url, mode, connect, total, method=method,
                                     token=payload["accessToken"], form=form)
-    if error:
-        reason = "AUTHENTICATION_FAILURE" if http == 401 else "AUTHORIZATION_FAILURE" if http == 403 else error
+    if error and error != "INVALID_JSON":
+        reason = "AUTH_ERROR" if http in {401, 403} else "LIST_API_ERROR" if error == "HTTP_ERROR" else error
         report(results, "C05", "FAIL", f"{reason} http={http}")
         report(results, "C06", "SKIP", "C05 prerequisite")
     else:
         report(results, "C05", "PASS", f"http={http}")
-        reason, count = validate_list(listing)
+        reason, count = ("INVALID_JSON", 0) if error else validate_list(listing)
         report(results, "C06", "FAIL" if reason else "PASS", reason or f"records={count}")
     return results
 

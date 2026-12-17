@@ -14,9 +14,9 @@
 
 Compare Mode 若 Direct 成功、Default 失敗，整體為 FAIL，保留各模式結果。Default Mode 會讓正式憑證及 Token 經過目前環境選用的 Proxy；只有在系統管理者確認 Proxy 信任與允許傳送憑證後才使用。
 
-腳本不更改環境或全域 Proxy。正式環境的 Token 與名單 URL 必須是 HTTPS。C01 顯示哪些 Proxy 變數存在（不顯示值）；C02 解析目標 DNS 並做直連 TCP；C03 以無憑證 GET 檢查 TLS/HTTP，JWT/OPA 等應用錯誤仍算 HTTP 可達；C04 檢查 Token POST 回應中的非空 `accessToken`；C05 讀取名單；C06 驗證 JSON 陣列及每筆欄位，空陣列通過。前置失敗時相依階段 SKIP。curl 輸出的 `dns_at_s`、`tcp_at_s`、`tls_at_s`、`first_byte_at_s` 是請求起點至該事件的累積秒數，不是各階段個別耗時。無充分證據的逾時列為 `TIMEOUT_UNDETERMINED`。所有模式均保持 TLS 憑證驗證。
+腳本不更改環境或全域 Proxy。正式環境的 Token 與名單 URL 必須是 HTTPS。C01 檢查工具與設定並顯示哪些 Proxy 變數存在（不顯示值）；C02 解析目標 DNS 並做直連 TCP；C03 以 JSON POST 呼叫 Token API 並檢查 TLS/HTTP；C04 檢查回應 JSON、`errMsg` 及非空 `accessToken`；C05 帶 Bearer Token 呼叫設定的名單 API；C06 驗證 JSON 陣列及每筆欄位，空陣列通過。`--compare` 的 Default 部分僅做無憑證 GET 探測，不代表 Token API 驗證。前置失敗時相依階段 SKIP。curl 輸出的 `dns_at_s`、`tcp_at_s`、`tls_at_s`、`first_byte_at_s` 是請求起點至該事件的累積秒數，不是各階段個別耗時。無充分證據的逾時列為 `TIMEOUT_UNDETERMINED`。所有模式均保持 TLS 憑證驗證。
 
-失敗列會指出固定錯誤分類與檢查提示；缺少設定時列出環境變數名稱，名單結構錯誤時只列筆序與欄位名稱。提示不包含設定值、API 錯誤本文或個資。例如 `C04 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET` 表示應檢查指定設定檔中的該欄位；`C06 FAIL INVALID_RESPONSE item=0 field=phone expected=string` 表示第一筆資料的欄位型別不符契約。
+失敗列會指出固定錯誤分類與檢查提示；缺少設定時列出環境變數名稱，名單結構錯誤時只列筆序與欄位名稱。提示不包含設定值、API 錯誤本文或個資。例如 `C01 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET` 表示應檢查指定設定檔中的該欄位；`C06 FAIL INVALID_LIST_RESPONSE item=0 field=phone expected=string` 表示第一筆資料的欄位型別不符契約。
 
 ## 正式主機指令（Phase B，待人工審查後執行）
 
