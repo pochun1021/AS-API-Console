@@ -1,0 +1,65 @@
+# Issue #57：DataHub 連線診斷與正式主機交接
+
+## 診斷契約
+
+執行入口為專案根目錄的 `./scripts/test_datahub_connectivity.sh`。它使用 Backend 的設定檔載入順序（`ENV_FILE`、`/home/app/config/.env`、`backend/.env`），但 HTTP 診斷使用 curl。正式 Backend 使用 httpx 且會繼承環境 Proxy 設定；腳本 Direct Mode 通過不能推論 Backend 的網路路徑也通過。
+
+必備工具：Bash、Python 3.12 與 Backend 已安裝的依賴、curl。DNS/TCP 由 Python 標準函式庫檢查，不需要 `dig` 或 `nc`。無需 `jq`。需要 `DATAHUB_TOKEN_URL`、`DATAHUB_LIST_URL`、`DATAHUB_CLIENT_ID`（預設 `learnpoints`）、`DATAHUB_CLIENT_SECRET`；`DATAHUB_LIST_METHOD` 僅允許 GET/POST，預設 GET。Token 是 JSON POST，名單依 Backend 契約帶 Bearer Token 與表單欄位 `systemName=opendatacenter`、`user=<client id>`、`action=GET`、`object=/read/notfinish.json`。正式名單 URL 以部署設定及 API 提供方確認值為準；`sinicacal.json` 只是無憑證可達性例子。
+
+| 模式 | 指令參數 | 傳送憑證 | 通過條件 |
+| --- | --- | --- | --- |
+| Direct | 無參數或 `--direct` | 僅直連 | C01–C06 全部 PASS |
+| Default | `--default` | 經環境預設路徑，可能經 Proxy | C01、C03–C06 PASS；C02 為目標直連診斷 |
+| Compare | `--compare` | 完整 Direct；Default 僅無憑證 GET 探測 | Direct C01–C06 與 Default C03 均 PASS |
+
+Compare Mode 若 Direct 成功、Default 失敗，整體為 FAIL，保留各模式結果。Default Mode 會讓正式憑證及 Token 經過目前環境選用的 Proxy；只有在系統管理者確認 Proxy 信任與允許傳送憑證後才使用。
+
+腳本不更改環境或全域 Proxy。正式環境的 Token 與名單 URL 必須是 HTTPS。C01 顯示哪些 Proxy 變數存在（不顯示值）；C02 解析目標 DNS 並做直連 TCP；C03 以無憑證 GET 檢查 TLS/HTTP，JWT/OPA 等應用錯誤仍算 HTTP 可達；C04 檢查 Token POST 回應中的非空 `accessToken`；C05 讀取名單；C06 驗證 JSON 陣列及每筆欄位，空陣列通過。前置失敗時相依階段 SKIP。curl 輸出的 `dns_at_s`、`tcp_at_s`、`tls_at_s`、`first_byte_at_s` 是請求起點至該事件的累積秒數，不是各階段個別耗時。無充分證據的逾時列為 `TIMEOUT_UNDETERMINED`。所有模式均保持 TLS 憑證驗證。
+
+失敗列會指出固定錯誤分類與檢查提示；缺少設定時列出環境變數名稱，名單結構錯誤時只列筆序與欄位名稱。提示不包含設定值、API 錯誤本文或個資。例如 `C04 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET` 表示應檢查指定設定檔中的該欄位；`C06 FAIL INVALID_RESPONSE item=0 field=phone expected=string` 表示第一筆資料的欄位型別不符契約。
+
+## 正式主機指令（Phase B，待人工審查後執行）
+
+```bash
+cd /home/app/AS-API-Console
+sudo -u asapic -H bash -lc 'cd /home/app/AS-API-Console && ENV_FILE=/home/app/config/.env ./scripts/test_datahub_connectivity.sh --compare --connect-timeout 3 --total-timeout 10'
+```
+
+如只驗證直連，改用 `--direct`；確認 Proxy 可承載憑證後才用 `--default`。腳本不接受命令列 Secret，憑證只從設定檔讀取。不要開啟 `set -x`、curl verbose、`--insecure`，也不要貼出設定檔或完整 HTTP 回應。測試完以 shell exit code 0/1 判斷所選模式的整體 PASS/FAIL；保留 C01–C06 的分類與 HTTP/curl exit code。正式 API 認證失敗須分清 401/403、`errMsg`、無效 Token 與網路錯誤。
+
+安全收集診斷紀錄（由執行者保存並審查分享範圍）：
+
+```bash
+umask 077
+log_file="$(mktemp /tmp/datahub-check.XXXXXX)"
+ENV_FILE=/home/app/config/.env ./scripts/test_datahub_connectivity.sh --compare >"$log_file" 2>&1
+check_exit=$?
+printf 'exit=%s log=%s\n' "$check_exit" "$log_file"
+```
+
+腳本只輸出固定分類、目標 Host/Port/路徑、IP、HTTP/curl 狀態、累積時間及名單筆數；仍應先人工檢視紀錄再分享，避免本機設定的 Host/路徑洩漏內部拓樸。紀錄由系統管理者依其保存政策安全刪除。
+
+若 Backend 實際在 Docker 中，先確認容器名稱、工作目錄與設定檔掛載，再由相同容器及相同執行使用者測試；Host 通過不能代替容器結果：
+
+```bash
+docker ps --format '{{.Names}}'
+docker exec <backend-container> sh -lc 'pwd; command -v curl; command -v python3'
+docker exec <backend-container> sh -lc 'cd /home/app/AS-API-Console && ENV_FILE=/home/app/config/.env ./scripts/test_datahub_connectivity.sh --compare'
+```
+
+容器路徑若與範例不同，使用實際掛載路徑。不要使用 `docker inspect`、`env` 或 `set -x` 印出 Secret；腳本 C01 已列出 Proxy 變數名稱。
+
+## 正式主機驗收 Checklist
+
+- [ ] B01：確認執行使用者、設定檔、curl/Python 版本及必要憑證存在。
+- [ ] B02：核對 DNS 解析 IP 與實際連線 IP，確認是否為預期 DataHub 位址。
+- [ ] B03：C02/C03 取得 TCP、TLS、HTTP 證據；HTTP 的 JWT/OPA 回應不當成 Timeout。
+- [ ] B04：Compare Mode 保留 Direct/Default 各自結果；若差異存在，記錄 Proxy 變數名稱及網路路徑。
+- [ ] B05：C04 Token API 以正式設定成功取 Token；不分享 Token。
+- [ ] B06：C05 正式未完訓名單端點成功；不分享名單。
+- [ ] B07：C06 資料結構通過，合法空名單為 PASS。
+- [ ] B08：檢查紀錄沒有 Secret、Token、Authorization 或個資。
+- [ ] B09：核對每階段狀態、HTTP/curl exit code、整體結論與 shell exit code。
+- [ ] 若 Backend 在容器中，重做同等檢查並比較 Host/容器 DNS、Proxy 變數及路徑。
+
+本文件沒有宣稱正式主機連線、Proxy、Token 或名單驗收通過；正式 Backend 若仍 Timeout，需另行檢查 httpx 的環境 Proxy 使用情況及部署 `NO_PROXY`，本輪不改登入程式。

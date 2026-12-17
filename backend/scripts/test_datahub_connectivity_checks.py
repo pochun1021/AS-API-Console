@@ -1,0 +1,292 @@
+"""Offline acceptance checks for the operator diagnostic, using local HTTP only."""
+
+import json
+import shutil
+import ssl
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from scripts import test_datahub_connectivity as diagnostic
+
+
+@pytest.fixture
+def hub():
+    state = {"token_status": 200, "token": {"accessToken": "fixture-token"},
+             "list_status": 200, "list": [], "delay": 0, "seen": []}
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_args):
+            pass
+
+        def respond(self):
+            if state["delay"]:
+                time.sleep(state["delay"])
+            path = self.path.split("?")[0]
+            size = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(size) if size else b""
+            state["seen"].append((self.command, path, dict(self.headers), body))
+            if path == "/token" and self.command == "GET":
+                status, payload = 401, {"errMsg": "missing credentials"}
+            elif path == "/token":
+                status, payload = state["token_status"], state["token"]
+            else:
+                status, payload = state["list_status"], state["list"]
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(payload if isinstance(payload, bytes) else json.dumps(payload).encode())
+
+        do_GET = respond
+        do_POST = respond
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    settings = SimpleNamespace(
+        app_env="test",
+        datahub_token_url=f"http://127.0.0.1:{server.server_port}/token",
+        datahub_list_url=f"http://127.0.0.1:{server.server_port}/list",
+        datahub_client_id="fixture-id", datahub_client_secret="fixture-secret",
+        datahub_list_method="GET",
+    )
+    yield state, settings
+    server.shutdown()
+    server.server_close()
+    thread.join(timeout=2)
+
+
+def run_cli(monkeypatch, capsys, settings, *args):
+    monkeypatch.setattr(diagnostic, "get_settings", lambda: settings)
+    monkeypatch.setattr(sys, "argv", ["diagnostic", *args])
+    code = diagnostic.main()
+    return code, capsys.readouterr().out
+
+
+def test_t01_t10_t11_direct_and_empty_list(hub, monkeypatch, capsys):
+    state, settings = hub
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 0 and all(f"{stage} PASS" in output for stage in diagnostic.STAGES)
+    assert "records=0" in output and "shell_exit=0" in output
+    assert state["seen"][1][0:2] == ("POST", "/token")
+    assert json.loads(state["seen"][1][3]) == {"clientId": "fixture-id", "clientSecret": "fixture-secret"}
+    assert state["seen"][2][2]["Authorization"] == "Bearer fixture-token"
+    assert b"systemName=opendatacenter" in state["seen"][2][3]
+    assert b"object=%2Fread%2Fnotfinish.json" in state["seen"][2][3]
+
+
+def test_t02_t19_compare_proxy_failure(hub, monkeypatch, capsys):
+    state, settings = hub
+    for key in diagnostic.PROXIES:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:1")
+    code, output = run_cli(monkeypatch, capsys, settings, "--compare")
+    assert code == 1 and "MODE direct" in output and "MODE default probe-only" in output
+    assert "C06 PASS" in output and "MODE default probe-only" in output
+    assert "C03 FAIL TCP_CONNECTION_FAILURE" in output
+    assert len(state["seen"]) == 3  # default probe never sends credentials
+
+
+def test_t03_dns_failure(hub, monkeypatch, capsys):
+    _, settings = hub
+    monkeypatch.setattr(diagnostic, "dns_tcp", lambda *_: ("FAIL", "DNS_FAILURE"))
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1 and "C02 FAIL DNS_FAILURE" in output and "C03 SKIP" in output
+
+
+def test_t04_tcp_failure(hub, monkeypatch, capsys):
+    _, settings = hub
+    monkeypatch.setattr(diagnostic, "dns_tcp", lambda *_: ("FAIL", "TCP_CONNECTION_FAILURE"))
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1 and "C02 FAIL TCP_CONNECTION_FAILURE" in output
+
+
+def test_t05_tls_verification_failure(hub, monkeypatch, capsys):
+    _, settings = hub
+    if not shutil.which("openssl"):
+        pytest.skip("openssl unavailable for local certificate fixture")
+    with tempfile.TemporaryDirectory() as directory:
+        cert, key = Path(directory) / "cert.pem", Path(directory) / "key.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", str(key), "-out", str(cert), "-days", "1",
+                        "-subj", "/CN=localhost"], check=True, capture_output=True)
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            settings.datahub_token_url = f"https://127.0.0.1:{server.server_port}/token"
+            code, output = run_cli(monkeypatch, capsys, settings)
+            assert code == 1 and "C03 FAIL TLS_FAILURE" in output and "curl_exit=60" in output
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=2)
+
+
+def test_t06_request_timeout(hub, monkeypatch, capsys):
+    state, settings = hub
+    state["delay"] = 0.3
+    code, output = run_cli(monkeypatch, capsys, settings, "--connect-timeout", "0.1", "--total-timeout", "0.2")
+    assert code == 1 and "C03 FAIL REQUEST_TIMEOUT" in output
+
+
+@pytest.mark.parametrize(("token_status", "token", "reason"), [
+    (401, {"errMsg": "bad"}, "AUTHENTICATION_FAILURE"),
+    (403, {"errMsg": "bad"}, "AUTHORIZATION_FAILURE"),
+    (200, {"errMsg": "bad"}, "API_ERROR"),
+    (200, {"notToken": "x"}, "INVALID_RESPONSE"),
+    (200, b"not-json", "INVALID_RESPONSE"),
+])
+def test_t07_t08_token_failures(hub, monkeypatch, capsys, token_status, token, reason):
+    state, settings = hub
+    state.update(token_status=token_status, token=token)
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1 and f"C04 FAIL {reason}" in output and "C05 SKIP" in output
+
+
+@pytest.mark.parametrize(("list_status", "listing", "reason"), [
+    (403, {"errMsg": "OPA denied"}, "AUTHORIZATION_FAILURE"),
+    (200, {"errMsg": "OPA denied"}, "API_ERROR"),
+    (200, b"not-json", "INVALID_RESPONSE"),
+    (200, [{"sso": "001"}], "INVALID_RESPONSE"),
+])
+def test_t09_t12_t13_list_failures(hub, monkeypatch, capsys, list_status, listing, reason):
+    state, settings = hub
+    state.update(list_status=list_status, list=listing)
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1 and reason in output and "shell_exit=1" in output
+
+
+def test_t14_missing_credentials(hub, monkeypatch, capsys):
+    state, settings = hub
+    settings.datahub_client_secret = None
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1 and "C04 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET" in output
+    assert "提示：請檢查 ENV_FILE" in output
+    assert len(state["seen"]) == 1
+
+
+def test_missing_configuration_lists_each_field_without_values(hub, monkeypatch, capsys):
+    state, settings = hub
+    settings.datahub_list_url = None
+    settings.datahub_client_id = " "
+    settings.datahub_client_secret = " "
+    settings.datahub_list_method = "DELETE"
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1
+    assert all(f"missing={name}" in output for name in
+               ("DATAHUB_LIST_URL", "DATAHUB_CLIENT_ID", "DATAHUB_CLIENT_SECRET"))
+    assert "invalid=DATAHUB_LIST_METHOD" in output
+    assert "C05 SKIP C04 prerequisite" in output
+    assert len(state["seen"]) == 1
+
+
+def test_bad_list_reports_field_without_personal_data(hub, monkeypatch, capsys):
+    state, settings = hub
+    state["list"] = [{"sso": "private-sso", "name": "private-name"}]
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1
+    assert "C06 FAIL INVALID_RESPONSE item=0 field=phone expected=string" in output
+    assert "private-sso" not in output and "private-name" not in output
+    assert "提示：請核對 JSON" in output
+
+
+def test_production_rejects_cleartext_urls(hub, monkeypatch, capsys):
+    state, settings = hub
+    settings.app_env = "prod"
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1 and "C01 FAIL MISSING_CONFIGURATION" in output
+    assert not state["seen"]
+
+
+def test_t15_t16_missing_tool_and_skips(hub, monkeypatch, capsys):
+    state, settings = hub
+    monkeypatch.setattr(diagnostic.shutil, "which", lambda _: None)
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1 and "C01 FAIL MISSING_DEPENDENCY" in output
+    assert all(f"{stage} SKIP" in output for stage in diagnostic.STAGES[1:])
+    assert not state["seen"]
+
+
+def test_missing_backend_python_dependency(hub, monkeypatch, capsys):
+    _, settings = hub
+    monkeypatch.setattr(diagnostic, "get_settings", None)
+    monkeypatch.setattr(diagnostic, "MISSING_MODULE", "pydantic")
+    monkeypatch.setattr(sys, "argv", ["diagnostic", "--direct"])
+    code = diagnostic.main()
+    output = capsys.readouterr().out
+    assert code == 1 and "C01 FAIL MISSING_DEPENDENCY missing=Python-module:pydantic" in output
+    assert "C06 SKIP C01 prerequisite" in output
+
+
+def test_t17_t18_t20_exit_secrets_and_tls_option(hub, monkeypatch, capsys):
+    state, settings = hub
+    state["list"] = [{"sso": "private-id", "name": "private-name",
+                      "phone": "private-phone", "email": "private@example.test",
+                      "instName": "private-org"}]
+    original = diagnostic.subprocess.run
+    arguments = []
+    payload_paths = []
+
+    def inspect(args, **kwargs):
+        arguments.append(args)
+        config = kwargs.get("input") or ""
+        for line in config.splitlines():
+            if line.startswith('data-binary = "@'):
+                path = Path(line.removeprefix('data-binary = "@').removesuffix('"'))
+                payload_paths.append(path)
+                assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        return original(args, **kwargs)
+
+    monkeypatch.setattr(diagnostic.subprocess, "run", inspect)
+    code, output = run_cli(monkeypatch, capsys, settings, "--direct")
+    assert code == 0 and "shell_exit=0" in output
+    assert "records=1" in output
+    assert all(secret not in output for secret in
+               ("fixture-secret", "fixture-token", "private-id", "private-name",
+                "private-phone", "private@example.test", "private-org"))
+    assert all("fixture-secret" not in str(args) and "fixture-token" not in str(args) for args in arguments)
+    assert all("--noproxy" in args for args in arguments)
+    assert all("-k" not in args and "--insecure" not in args for args in arguments)
+    assert payload_paths and all(not path.exists() for path in payload_paths)
+
+
+def test_default_mode_and_post_method(hub, monkeypatch, capsys):
+    state, settings = hub
+    for key in diagnostic.PROXIES:
+        monkeypatch.delenv(key, raising=False)
+    settings.datahub_list_method = "POST"
+    code, output = run_cli(monkeypatch, capsys, settings, "--default")
+    assert code == 0 and "MODE default" in output
+    assert state["seen"][2][0] == "POST"
+
+
+def test_timeout_classification_requires_evidence():
+    assert diagnostic.classify(28, 0, [0, 0, 0, 0, 1], 1, 1) == "TIMEOUT_UNDETERMINED"
+    assert diagnostic.classify(28, 0, [0.1, 0, 0, 0, 1], 1, 5) == "CONNECTION_TIMEOUT"
+    assert diagnostic.classify(28, 0, [0, 0.1, 0, 0, 1], 1, 5) == "REQUEST_TIMEOUT"
+
+
+def test_unsupported_curl_timing_fields_are_reported(monkeypatch, capsys):
+    monkeypatch.setattr(diagnostic.subprocess, "run", lambda args, **kwargs:
+                        subprocess.CompletedProcess(args, 0, "200|127.0.0.1|unsupported", ""))
+    status, error, payload = diagnostic.request("https://example.test/token", "direct", 1, 2)
+    assert status == 0 and error == "MISSING_DEPENDENCY" and payload is None
+    assert "category=MISSING_DEPENDENCY" in capsys.readouterr().out
