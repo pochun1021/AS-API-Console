@@ -76,6 +76,7 @@ def test_t01_t10_t11_direct_and_empty_list(hub, monkeypatch, capsys):
     code, output = run_cli(monkeypatch, capsys, settings)
     assert code == 0 and all(f"{stage} PASS" in output for stage in diagnostic.STAGES)
     assert "records=0" in output and "shell_exit=0" in output
+    assert "LIST RESPONSE BODY BEGIN\n[]\n  LIST RESPONSE BODY END" in output
     assert state["seen"][0][0:2] == ("POST", "/token")
     assert state["seen"][0][2]["Content-Type"] == "application/json"
     assert json.loads(state["seen"][0][3]) == {"clientId": "fixture-id", "clientSecret": "fixture-secret"}
@@ -196,6 +197,20 @@ def test_t09_t12_t13_list_failures(hub, monkeypatch, capsys, list_status, listin
     state.update(list_status=list_status, list=listing)
     code, output = run_cli(monkeypatch, capsys, settings)
     assert code == 1 and reason in output and "shell_exit=1" in output
+    assert "LIST RESPONSE BODY BEGIN" in output
+
+
+@pytest.mark.parametrize("listing", [b"not-json", {"items": []}])
+def test_list_response_is_printed_by_default_for_json_diagnosis(hub, monkeypatch, capsys, listing):
+    state, settings = hub
+    state["list"] = listing
+    code, output = run_cli(monkeypatch, capsys, settings)
+    assert code == 1
+    assert "LIST RESPONSE BODY BEGIN" in output
+    expected = "not-json" if isinstance(listing, bytes) else '{"items": []}'
+    assert expected in output
+    assert "LIST RESPONSE BODY END" in output
+    assert "fixture-token" not in output and "fixture-secret" not in output
 
 
 def test_t14_missing_credentials(hub, monkeypatch, capsys):
@@ -222,13 +237,13 @@ def test_missing_configuration_lists_each_field_without_values(hub, monkeypatch,
     assert len(state["seen"]) == 0
 
 
-def test_bad_list_reports_field_without_personal_data(hub, monkeypatch, capsys):
+def test_bad_list_reports_field_and_raw_response(hub, monkeypatch, capsys):
     state, settings = hub
     state["list"] = [{"sso": "private-sso", "name": "private-name"}]
     code, output = run_cli(monkeypatch, capsys, settings)
     assert code == 1
     assert "C06 FAIL INVALID_LIST_RESPONSE item=0 field=phone expected=string" in output
-    assert "private-sso" not in output and "private-name" not in output
+    assert "private-sso" in output and "private-name" in output
     assert "提示：請核對名單" in output
 
 
@@ -283,9 +298,9 @@ def test_t17_t18_t20_exit_secrets_and_tls_option(hub, monkeypatch, capsys):
     code, output = run_cli(monkeypatch, capsys, settings, "--direct")
     assert code == 0 and "shell_exit=0" in output
     assert "records=1" in output
-    assert all(secret not in output for secret in
-               ("fixture-secret", "fixture-token", "private-id", "private-name",
-                "private-phone", "private@example.test", "private-org"))
+    assert all(secret not in output for secret in ("fixture-secret", "fixture-token"))
+    assert all(value in output for value in
+               ("private-id", "private-name", "private-phone", "private@example.test", "private-org"))
     assert all("fixture-secret" not in str(args) and "fixture-token" not in str(args) for args in arguments)
     assert all("--noproxy" in args for args in arguments)
     assert all("-k" not in args and "--insecure" not in args for args in arguments)

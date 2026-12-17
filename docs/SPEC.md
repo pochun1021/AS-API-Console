@@ -565,9 +565,9 @@ Base path：`/main/api/v1`
 - 已由需求方確認：FISA 原始 `sysid` 字串精確對應 DataHub `sso`。部署時仍須明確設定 `FISA_SYSID_IS_DATAHUB_SSO_CONFIRMED=true`；未設定時 fail-closed，不能建立 session。比對採字串精確相等，不能轉整數、去前導零或用姓名/email 比對。
 - 登入順序：FISA 驗證 → 可信原始識別字串 → DataHub 未完訓查詢 → 既有 active whitelist(`sysid`)／active admin(`id=sysid`)／`LOGIN_ALLOWED_TITLE_CODES` → auth context、CSRF 與成功稽核 → `{path_base}/announcements`。DataHub 命中時 admin、whitelist 均不得放行；顯示完全一致的「未完成時數訓練，請確認完成後方可登入系統」。空名單只表示未命中，仍須執行既有准入。
 - DataHub token 由後端 `clientId`／`clientSecret` 取得；名單必須為 JSON array，每筆至少有字串 `sso`、`name`、`phone`、`email`、`instName`，且 `sso` 不得為空。HTTP 錯誤、timeout、網路錯誤、無效 JSON、`errMsg`、缺欄或型別錯誤均 fail-closed，顯示「暫時無法驗證未完訓資格，請稍後再試」，不得當成未完訓或空名單。
-- DataHub 連線診斷工具依序報告設定與工具、DNS/TCP、以 JSON `clientId`／`clientSecret` POST Token API 的 HTTP 結果、Token JSON／`errMsg`／非空 `accessToken`、帶 Bearer Token 的名單 API HTTP 結果，以及名單 JSON array 與必要欄位；空陣列合法。只有成功取得 Token 才可呼叫名單 API。工具預設直接連線，另提供環境 Proxy 模式及不傳送憑證的比較模式。診斷工具只輸出固定錯誤分類、狀態、累積連線時間及名單筆數，不輸出憑證、Token 或名單內容；其離線驗證不代表正式主機驗收。
+- DataHub 連線診斷工具依序報告設定與工具、DNS/TCP、以 JSON `clientId`／`clientSecret` POST Token API 的 HTTP 結果、Token JSON／`errMsg`／非空 `accessToken`、帶 Bearer Token 的名單 API HTTP 結果，以及名單 JSON array 與必要欄位；空陣列合法。只有成功取得 Token 才可呼叫名單 API。工具預設直接連線，另提供環境 Proxy 模式及不傳送憑證的比較模式。診斷工具預設輸出固定錯誤分類、狀態、累積連線時間、名單筆數及名單 API 的原始 HTTP 回應內容，以診斷 JSON 語法或結構；回應可能含個資，分享前須審查與移除敏感資料。Token 回應及憑證仍不得輸出；其離線驗證不代表正式主機驗收。
 - FISA `OAUTH_AUTH_URI`、`OAUTH_TOKEN_URI`、`OAUTH_BASIC_URI`、`OAUTH_CLIENT_ID`、`OAUTH_CLIENT_SECRET`、`OAUTH_SCOPE` 與 `OAUTH_TIMEOUT_SECONDS` 僅在後端設定。正式環境 callback URI 由 `APP_DOMAIN` 與 `APP_ENV` 產生，需與 FISA 註冊值一致。DataHub 連線需設定 `DATAHUB_TOKEN_URL`、`DATAHUB_LIST_URL`、`DATAHUB_CLIENT_ID`、`DATAHUB_CLIENT_SECRET`；`DATAHUB_LIST_METHOD` 未設定或空白時預設 `GET`，填入 `GET` 或 `POST` 時依設定使用，其他值為設定錯誤；`DATAHUB_TIMEOUT_SECONDS` 預設 `3` 秒。正式環境缺少必要設定時 fail-closed。
-- 所有外部 HTTP 請求須設 timeout；不得記錄 access token、client secret、cookie、外部回應本文、未完訓名單或敏感個資。FISA 登入稽核僅記錄 provider、request ID、結果及固定錯誤分類；`account`、`name`、`email`、`department`、`sysid`、`role` 欄位維持 null。FISA 是否支援 PKCE 尚無可靠契約，確認前不假設可用；後續若支援須加入。
+- 所有外部 HTTP 請求須設 timeout；後端應用程式的運行紀錄不得記錄 access token、client secret、cookie、外部回應本文、未完訓名單或敏感個資。連線診斷腳本的名單回應輸出依前述規則處理。FISA 登入稽核僅記錄 provider、request ID、結果及固定錯誤分類；`account`、`name`、`email`、`department`、`sysid`、`role` 欄位維持 null。FISA 是否支援 PKCE 尚無可靠契約，確認前不假設可用；後續若支援須加入。
 
 ### Auth Login Entry
 

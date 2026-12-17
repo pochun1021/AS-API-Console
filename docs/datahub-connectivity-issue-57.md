@@ -16,7 +16,7 @@ Compare Mode 若 Direct 成功、Default 失敗，整體為 FAIL，保留各模�
 
 腳本不更改環境或全域 Proxy。正式環境的 Token 與名單 URL 必須是 HTTPS。C01 檢查工具與設定並顯示哪些 Proxy 變數存在（不顯示值）；C02 解析目標 DNS 並做直連 TCP；C03 以 JSON POST 呼叫 Token API 並檢查 TLS/HTTP；C04 檢查回應 JSON、`errMsg` 及非空 `accessToken`；C05 帶 Bearer Token 呼叫設定的名單 API；C06 驗證 JSON 陣列及每筆欄位，空陣列通過。`--compare` 的 Default 部分僅做無憑證 GET 探測，不代表 Token API 驗證。前置失敗時相依階段 SKIP。curl 輸出的 `dns_at_s`、`tcp_at_s`、`tls_at_s`、`first_byte_at_s` 是請求起點至該事件的累積秒數，不是各階段個別耗時。無充分證據的逾時列為 `TIMEOUT_UNDETERMINED`。所有模式均保持 TLS 憑證驗證。
 
-失敗列會指出固定錯誤分類與檢查提示；缺少設定時列出環境變數名稱，名單結構錯誤時只列筆序與欄位名稱。提示不包含設定值、API 錯誤本文或個資。例如 `C01 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET` 表示應檢查指定設定檔中的該欄位；`C06 FAIL INVALID_LIST_RESPONSE item=0 field=phone expected=string` 表示第一筆資料的欄位型別不符契約。
+失敗列會指出固定錯誤分類與檢查提示；缺少設定時列出環境變數名稱，名單結構錯誤時列筆序與欄位名稱。例如 `C01 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET` 表示應檢查指定設定檔中的該欄位；`C06 FAIL INVALID_LIST_RESPONSE item=0 field=phone expected=string` 表示第一筆資料的欄位型別不符契約。名單 API 的原始回應（包含 GET 取得的檔案內容）預設會印出，以供診斷 JSON 語法或結構；此輸出可能包含個資，僅供執行者在安全環境檢視，分享前須移除敏感資料。Token API 回應與憑證不會印出。
 
 ## 正式主機指令（Phase B，待人工審查後執行）
 
@@ -37,7 +37,7 @@ check_exit=$?
 printf 'exit=%s log=%s\n' "$check_exit" "$log_file"
 ```
 
-腳本只輸出固定分類、目標 Host/Port/路徑、IP、HTTP/curl 狀態、累積時間及名單筆數；仍應先人工檢視紀錄再分享，避免本機設定的 Host/路徑洩漏內部拓樸。紀錄由系統管理者依其保存政策安全刪除。
+腳本輸出固定分類、目標 Host/Port/路徑、IP、HTTP/curl 狀態、累積時間、名單筆數及名單 API 原始回應。原始回應可能含個資；分享前須人工檢視並移除敏感資料，且避免本機設定的 Host/路徑洩漏內部拓樸。紀錄由系統管理者依其保存政策安全刪除。
 
 若 Backend 實際在 Docker 中，先確認容器名稱、工作目錄與設定檔掛載，再由相同容器及相同執行使用者測試；Host 通過不能代替容器結果：
 
@@ -58,7 +58,7 @@ docker exec <backend-container> sh -lc 'cd /home/app/AS-API-Console && ENV_FILE=
 - [ ] B05：C04 Token API 以正式設定成功取 Token；不分享 Token。
 - [ ] B06：C05 正式未完訓名單端點成功；不分享名單。
 - [ ] B07：C06 資料結構通過，合法空名單為 PASS。
-- [ ] B08：檢查紀錄沒有 Secret、Token、Authorization 或個資。
+- [ ] B08：分享前檢查紀錄沒有 Secret、Token、Authorization 或個資。
 - [ ] B09：核對每階段狀態、HTTP/curl exit code、整體結論與 shell exit code。
 - [ ] 若 Backend 在容器中，重做同等檢查並比較 Host/容器 DNS、Proxy 變數及路徑。
 

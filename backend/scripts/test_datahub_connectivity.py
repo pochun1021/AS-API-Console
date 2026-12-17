@@ -42,7 +42,7 @@ HINTS = {
     "AUTHENTICATION_FAILURE": "請檢查 DataHub Client ID/Secret 或 Token 是否有效；不要印出憑證",
     "AUTHORIZATION_FAILURE": "請檢查 DataHub 系統名稱、名單端點及授權範圍",
     "API_ERROR": "服務已回應應用錯誤；請向 DataHub 管理者核對 API 契約與授權",
-    "INVALID_JSON": "請核對 API 是否回傳有效 JSON；不輸出回應內容",
+    "INVALID_JSON": "請核對已輸出的名單原始回應是否為有效 JSON",
     "TOKEN_MISSING": "請核對 Token API 的 accessToken 欄位及正式回應契約",
     "INVALID_LIST_RESPONSE": "請核對名單陣列及必要欄位的回傳契約",
     "AUTH_ERROR": "請檢查 DataHub 憑證或 Token 的授權狀態",
@@ -123,7 +123,8 @@ def classify(exit_code: int, status: int, timing: list[float], connect: float, t
 
 def request(url: str, mode: str, connect: float, total: float, *,
             method: str = "GET", body: dict | None = None,
-            token: str | None = None, form: dict | None = None) -> tuple[int, str, object | None]:
+            token: str | None = None, form: dict | None = None,
+            is_list_request: bool = False) -> tuple[int, str, object | None]:
     parts = endpoint(url)
     if parts is None:
         return 0, "MISSING_CONFIGURATION", None
@@ -174,6 +175,10 @@ def request(url: str, mode: str, connect: float, total: float, *,
               f"http={status} curl_exit={process.returncode} dns_at_s={timing[0]:.3f} "
               f"tcp_at_s={timing[1]:.3f} tls_at_s={timing[2]:.3f} "
               f"first_byte_at_s={timing[3]:.3f} total_s={timing[4]:.3f} category={error or 'NONE'}")
+        if is_list_request and response_file.exists():
+            print("  LIST RESPONSE BODY BEGIN")
+            print(response_file.read_text(encoding="utf-8", errors="replace"))
+            print("  LIST RESPONSE BODY END")
         if process.returncode or not 200 <= status < 300:
             return status, error, None
         try:
@@ -277,7 +282,8 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
     form = {"systemName": "opendatacenter", "user": settings.datahub_client_id,
             "action": "GET", "object": "/read/notfinish.json"}
     http, error, listing = request(list_url, mode, connect, total, method=method,
-                                    token=payload["accessToken"], form=form)
+                                    token=payload["accessToken"], form=form,
+                                    is_list_request=True)
     if error and error != "INVALID_JSON":
         reason = "AUTH_ERROR" if http in {401, 403} else "LIST_API_ERROR" if error == "HTTP_ERROR" else error
         report(results, "C05", "FAIL", f"{reason} http={http}")
