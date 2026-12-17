@@ -52,7 +52,7 @@ class DataHubClient:
             "systemName": "opendatacenter",
             "user": client_id,
             "action": "GET",
-            "object": "/read/notfinish.json",
+            "object": "/read/sinicacal.json",
         }
         with httpx.Client(
             timeout=settings.datahub_timeout_seconds,

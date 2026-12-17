@@ -157,7 +157,7 @@ def test_datahub_reads_token_and_validated_string_identifiers(monkeypatch):
     }
     assert seen[1].headers["Authorization"] == "Bearer fixture-token"
     assert seen[1].method == "GET"
-    assert b"object=%2Fread%2Fnotfinish.json" in seen[1].content
+    assert b"object=%2Fread%2Fsinicacal.json" in seen[1].content
 
 
 @pytest.mark.parametrize(

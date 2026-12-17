@@ -74,22 +74,27 @@ def run_cli(monkeypatch, capsys, settings, *args):
 def test_t01_t10_t11_direct_and_empty_list(hub, monkeypatch, capsys):
     state, settings = hub
     code, output = run_cli(monkeypatch, capsys, settings)
-    assert code == 0 and all(f"{stage} PASS" in output for stage in diagnostic.STAGES)
-    assert "records=0" in output and "shell_exit=0" in output
+    assert code == 1 and all(f"{stage} PASS" in output for stage in diagnostic.STAGES[:5])
+    assert "C06 PASS JSON syntax valid; list schema not checked" in output
+    assert "OVERALL PARTIAL mode=direct shell_exit=1" in output
     assert "LIST RESPONSE BODY BEGIN\n[]\n  LIST RESPONSE BODY END" in output
+    assert "TOKEN RESPONSE PREVIEW BEGIN" in output
+    assert output.index("TOKEN RESPONSE PREVIEW END") < output.index("C04 PASS")
+    assert "fixture-token" not in output
     assert state["seen"][0][0:2] == ("POST", "/token")
     assert state["seen"][0][2]["Content-Type"] == "application/json"
     assert json.loads(state["seen"][0][3]) == {"clientId": "fixture-id", "clientSecret": "fixture-secret"}
     assert state["seen"][1][2]["Authorization"] == "Bearer fixture-token"
     assert b"systemName=opendatacenter" in state["seen"][1][3]
-    assert b"object=%2Fread%2Fnotfinish.json" in state["seen"][1][3]
+    assert b"object=%2Fread%2Fsinicacal.json" in state["seen"][1][3]
 
 
-def test_list_allows_empty_strings_except_sso(hub, monkeypatch, capsys):
+def test_list_content_is_shown_without_schema_validation(hub, monkeypatch, capsys):
     state, settings = hub
     state["list"] = [{"sso": "001", "name": "", "phone": "", "email": "", "instName": ""}]
     code, output = run_cli(monkeypatch, capsys, settings)
-    assert code == 0 and "C06 PASS records=1" in output
+    assert code == 1 and "C06 PASS JSON syntax valid; list schema not checked" in output
+    assert '"sso": "001"' in output
 
 
 def test_t02_t19_compare_proxy_failure(hub, monkeypatch, capsys):
@@ -100,7 +105,7 @@ def test_t02_t19_compare_proxy_failure(hub, monkeypatch, capsys):
     monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:1")
     code, output = run_cli(monkeypatch, capsys, settings, "--compare")
     assert code == 1 and "MODE direct" in output and "MODE default probe-only" in output
-    assert "C06 PASS" in output and "MODE default probe-only" in output
+    assert "C06 PASS JSON syntax valid; list schema not checked" in output and "MODE default probe-only" in output
     assert "C03 FAIL NETWORK_ERROR" in output
     assert len(state["seen"]) == 2  # failed proxy never reaches the local fixture
 
@@ -110,7 +115,8 @@ def test_compare_probe_accepts_unauthenticated_http_response(hub, monkeypatch, c
     for key in diagnostic.PROXIES:
         monkeypatch.delenv(key, raising=False)
     code, output = run_cli(monkeypatch, capsys, settings, "--compare")
-    assert code == 0 and "C03 PASS http=401 credential-free probe" in output
+    assert code == 1 and "C03 PASS http=401 credential-free probe" in output
+    assert "OVERALL PARTIAL mode=compare shell_exit=1" in output
     assert [request[0] for request in state["seen"]] == ["POST", "GET", "GET"]
     assert state["seen"][2][1] == "/token" and not state["seen"][2][3]
 
@@ -181,22 +187,28 @@ def test_t07_t08_token_failures(hub, monkeypatch, capsys, token_status, token, r
     code, output = run_cli(monkeypatch, capsys, settings)
     stage = "C03" if token_status in {401, 403} else "C04"
     assert code == 1 and f"{stage} FAIL {reason}" in output and "C05 SKIP" in output
+    if reason == "INVALID_JSON":
+        assert "TOKEN RESPONSE INVALID_JSON bytes=8 line=1 column=1" in output
+        assert "not-json" not in output
+        assert "TOKEN RESPONSE PREVIEW BEGIN" in output
     assert len(state["seen"]) == 1
 
 
-@pytest.mark.parametrize(("list_status", "listing", "reason"), [
-    (403, {"errMsg": "OPA denied"}, "AUTH_ERROR"),
-    (200, {"errMsg": "OPA denied"}, "LIST_API_ERROR"),
-    (200, b"not-json", "INVALID_JSON"),
-    (200, {"items": []}, "INVALID_LIST_RESPONSE"),
-    (200, [{"sso": "001"}], "INVALID_LIST_RESPONSE"),
-    (200, [{"sso": "001", "name": "", "phone": None, "email": "", "instName": ""}], "INVALID_LIST_RESPONSE"),
-])
-def test_t09_t12_t13_list_failures(hub, monkeypatch, capsys, list_status, listing, reason):
+def test_token_preview_preserves_structure_and_masks_sensitive_text():
+    preview = diagnostic.token_response_preview(b'{"accessToken":"secret-123+/="}')
+    assert preview.startswith('{"') and preview.endswith('"}')
+    assert "accessToken" not in preview and "secret-123+/=" not in preview
+    assert "+" not in preview and "/" not in preview and "=" not in preview
+    assert diagnostic.token_response_preview(b"secret-123+/=") == "*************"
+    assert diagnostic.token_response_preview("a\u2028b".encode()) == "*<U+2028>*"
+    assert diagnostic.token_response_preview(b'{"value":"a\nb"}') == '{"*****":"*<U+000A>*"}'
+
+
+def test_list_http_failure_still_fails(hub, monkeypatch, capsys):
     state, settings = hub
-    state.update(list_status=list_status, list=listing)
+    state.update(list_status=403, list={"errMsg": "OPA denied"})
     code, output = run_cli(monkeypatch, capsys, settings)
-    assert code == 1 and reason in output and "shell_exit=1" in output
+    assert code == 1 and "C05 FAIL AUTH_ERROR" in output and "OVERALL FAIL" in output
     assert "LIST RESPONSE BODY BEGIN" in output
 
 
@@ -210,6 +222,14 @@ def test_list_response_is_printed_by_default_for_json_diagnosis(hub, monkeypatch
     expected = "not-json" if isinstance(listing, bytes) else '{"items": []}'
     assert expected in output
     assert "LIST RESPONSE BODY END" in output
+    assert "C05 PASS" in output
+    if isinstance(listing, bytes):
+        assert "C06 FAIL INVALID_JSON" in output and "OVERALL FAIL" in output
+        assert "LIST JSON ERROR line=1 column=1" in output
+    else:
+        assert "C06 PASS JSON syntax valid; list schema not checked" in output
+        assert "OVERALL PARTIAL" in output
+    assert output.index("LIST RESPONSE BODY END") < output.index("C06 ")
     assert "fixture-token" not in output and "fixture-secret" not in output
 
 
@@ -237,14 +257,14 @@ def test_missing_configuration_lists_each_field_without_values(hub, monkeypatch,
     assert len(state["seen"]) == 0
 
 
-def test_bad_list_reports_field_and_raw_response(hub, monkeypatch, capsys):
+def test_bad_list_only_reports_raw_response(hub, monkeypatch, capsys):
     state, settings = hub
     state["list"] = [{"sso": "private-sso", "name": "private-name"}]
     code, output = run_cli(monkeypatch, capsys, settings)
     assert code == 1
-    assert "C06 FAIL INVALID_LIST_RESPONSE item=0 field=phone expected=string" in output
+    assert "C06 PASS JSON syntax valid; list schema not checked" in output
     assert "private-sso" in output and "private-name" in output
-    assert "提示：請核對名單" in output
+    assert "OVERALL PARTIAL" in output
 
 
 def test_production_rejects_cleartext_urls(hub, monkeypatch, capsys):
@@ -252,6 +272,30 @@ def test_production_rejects_cleartext_urls(hub, monkeypatch, capsys):
     settings.app_env = "prod"
     code, output = run_cli(monkeypatch, capsys, settings)
     assert code == 1 and "C01 FAIL MISSING_CONFIGURATION" in output
+    assert not state["seen"]
+
+
+@pytest.mark.parametrize(("field", "wrong_url", "expected_url"), [
+    ("datahub_token_url", "https://datahub.its.sinica.edu.tw/datahubcenter/other-token",
+     diagnostic.PRODUCTION_TOKEN_URL),
+    ("datahub_list_url", "https://datahub.its.sinica.edu.tw/datahubcenter/read/other.json",
+     diagnostic.PRODUCTION_LIST_URL),
+])
+@pytest.mark.parametrize("args", [(), ("--default",), ("--compare",)])
+def test_production_rejects_unexpected_datahub_urls_before_requests(
+    hub, monkeypatch, capsys, field, wrong_url, expected_url, args,
+):
+    state, settings = hub
+    settings.app_env = "prod"
+    settings.datahub_token_url = diagnostic.PRODUCTION_TOKEN_URL
+    settings.datahub_list_url = diagnostic.PRODUCTION_LIST_URL
+    setattr(settings, field, wrong_url)
+    code, output = run_cli(monkeypatch, capsys, settings, *args)
+    assert code == 1
+    assert f"C01 FAIL UNEXPECTED_URL {field.upper()} expected={expected_url}" in output
+    assert "提示：請修正正式機設定檔中的 DataHub URL" in output
+    assert "C02 SKIP C01 prerequisite" in output
+    assert "C05 SKIP C01 prerequisite" in output
     assert not state["seen"]
 
 
@@ -296,8 +340,7 @@ def test_t17_t18_t20_exit_secrets_and_tls_option(hub, monkeypatch, capsys):
 
     monkeypatch.setattr(diagnostic.subprocess, "run", inspect)
     code, output = run_cli(monkeypatch, capsys, settings, "--direct")
-    assert code == 0 and "shell_exit=0" in output
-    assert "records=1" in output
+    assert code == 1 and "OVERALL PARTIAL mode=direct shell_exit=1" in output
     assert all(secret not in output for secret in ("fixture-secret", "fixture-token"))
     assert all(value in output for value in
                ("private-id", "private-name", "private-phone", "private@example.test", "private-org"))
@@ -313,7 +356,7 @@ def test_default_mode_and_post_method(hub, monkeypatch, capsys):
         monkeypatch.delenv(key, raising=False)
     settings.datahub_list_method = "POST"
     code, output = run_cli(monkeypatch, capsys, settings, "--default")
-    assert code == 0 and "MODE default" in output
+    assert code == 1 and "MODE default" in output and "OVERALL PARTIAL" in output
     assert state["seen"][1][0] == "POST"
 
 
