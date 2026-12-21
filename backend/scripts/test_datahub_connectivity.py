@@ -329,7 +329,7 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
         report(results, "C03", "SKIP", "C02 prerequisite")
         return results
     form = {"systemName": "opendatacenter", "user": settings.datahub_client_id,
-            "action": "GET", "object": "/read/sinicacal.json"}
+            "action": "GET", "object": "/read/notfinish.json"}
     http, error, listing = request(list_url, mode, connect, total, method=method,
                                     token=payload["accessToken"], form=form,
                                     is_list_request=True)
