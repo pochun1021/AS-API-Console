@@ -61,7 +61,7 @@ class DataHubClient:
         ) as client:
             token_response = self._request(
                 client,
-                "POST",
+                "GET",
                 token_url,
                 stage="token",
                 json={"clientId": client_id, "clientSecret": client_secret},

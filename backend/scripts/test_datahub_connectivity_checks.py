@@ -34,10 +34,12 @@ def hub():
             size = int(self.headers.get("Content-Length", "0"))
             body = self.rfile.read(size) if size else b""
             state["seen"].append((self.command, path, dict(self.headers), body))
-            if path == "/token" and self.command == "GET":
+            if path == "/token" and self.command == "GET" and not body:
                 status, payload = 401, {"errMsg": "missing credentials"}
-            elif path == "/token":
+            elif path == "/token" and self.command == "GET":
                 status, payload = state["token_status"], state["token"]
+            elif path == "/token":
+                status, payload = 405, {"errMsg": "method not allowed"}
             else:
                 status, payload = state["list_status"], state["list"]
             self.send_response(status)
@@ -81,7 +83,7 @@ def test_t01_t10_t11_direct_and_empty_list(hub, monkeypatch, capsys):
     assert "TOKEN RESPONSE PREVIEW BEGIN" in output
     assert output.index("TOKEN RESPONSE PREVIEW END") < output.index("C02 PASS")
     assert "fixture-token" not in output
-    assert state["seen"][0][0:2] == ("POST", "/token")
+    assert state["seen"][0][0:2] == ("GET", "/token")
     assert state["seen"][0][2]["Content-Type"] == "application/json"
     assert json.loads(state["seen"][0][3]) == {"clientId": "fixture-id", "clientSecret": "fixture-secret"}
     assert state["seen"][1][2]["Authorization"] == "Bearer fixture-token"
@@ -117,7 +119,7 @@ def test_compare_probe_accepts_unauthenticated_http_response(hub, monkeypatch, c
     code, output = run_cli(monkeypatch, capsys, settings, "--compare")
     assert code == 1 and "C02 PASS http=401 credential-free probe" in output
     assert "OVERALL PARTIAL mode=compare shell_exit=1" in output
-    assert [request[0] for request in state["seen"]] == ["POST", "GET", "GET"]
+    assert [request[0] for request in state["seen"]] == ["GET", "GET", "GET"]
     assert state["seen"][2][1] == "/token" and not state["seen"][2][3]
 
 

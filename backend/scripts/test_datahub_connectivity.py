@@ -302,7 +302,7 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
     if probe_only:
         http, error, payload = request(token_url, mode, connect, total)
     else:
-        http, error, payload = request(token_url, mode, connect, total, method="POST",
+        http, error, payload = request(token_url, mode, connect, total, method="GET",
                                        body={"clientId": settings.datahub_client_id,
                                              "clientSecret": settings.datahub_client_secret})
     if not (http and (error in {"", "INVALID_JSON"} or probe_only and error == "HTTP_ERROR")):

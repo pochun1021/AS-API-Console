@@ -140,7 +140,7 @@ def test_datahub_token_request_uses_only_datahub_credentials(monkeypatch):
 
     client.fetch_incomplete_sso()
 
-    assert seen[0].method == "POST"
+    assert seen[0].method == "GET"
     assert json.loads(seen[0].content) == {
         "clientId": "datahub-fixture-id",
         "clientSecret": "datahub-fixture-secret",
