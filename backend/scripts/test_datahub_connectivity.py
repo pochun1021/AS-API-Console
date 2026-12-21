@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlsplit
 
 try:
     from app.core.config import get_settings
@@ -29,7 +29,7 @@ WRITE_OUT = "|".join(("%{http_code}", "%{remote_ip}", "%{time_namelookup}",
                       "%{time_starttransfer}", "%{time_total}"))
 FIELDS = ("sso", "name", "phone", "email", "instName")
 PRODUCTION_TOKEN_URL = "https://datahub.its.sinica.edu.tw/datahubcenter/accesstoken"
-PRODUCTION_LIST_URL = "https://datahub.its.sinica.edu.tw/datahubcenter/read/sinicacal.json"
+PRODUCTION_LIST_URL = "https://datahub.its.sinica.edu.tw/datahubcenter/read/notfinish.json"
 TOKEN_PREVIEW_BYTES = 4096
 HINTS = {
     "MISSING_DEPENDENCY": "請確認 curl、Python 3.12 與 Backend 依賴已安裝；curl 須支援診斷時間欄位",
@@ -182,8 +182,9 @@ def request(url: str, mode: str, connect: float, total: float, *,
                 return 0, "TOKEN_MISSING", None
             config.append(f'header = "Authorization: Bearer {token}"')
         if form is not None:
-            config += ['header = "Content-Type: application/x-www-form-urlencoded"',
-                       f'data = "{urlencode(form)}"']
+            config.append('header = "Accept: application/json"')
+            for name, value in form.items():
+                args += ["--form-string", f"{name}={value}"]
         if config:
             args += ["--config", "-"]
         args += ["--request", method, url]

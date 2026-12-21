@@ -87,8 +87,12 @@ def test_t01_t10_t11_direct_and_empty_list(hub, monkeypatch, capsys):
     assert state["seen"][0][2]["Content-Type"] == "application/json"
     assert json.loads(state["seen"][0][3]) == {"clientId": "fixture-id", "clientSecret": "fixture-secret"}
     assert state["seen"][1][2]["Authorization"] == "Bearer fixture-token"
-    assert b"systemName=opendatacenter" in state["seen"][1][3]
-    assert b"object=%2Fread%2Fsinicacal.json" in state["seen"][1][3]
+    assert state["seen"][1][2]["Accept"] == "application/json"
+    assert state["seen"][1][2]["Content-Type"].startswith("multipart/form-data; boundary=")
+    assert b'name="systemName"' in state["seen"][1][3]
+    assert b"opendatacenter" in state["seen"][1][3]
+    assert b'name="object"' in state["seen"][1][3]
+    assert b"/read/notfinish.json" in state["seen"][1][3]
 
 
 def test_list_content_is_shown_without_schema_validation(hub, monkeypatch, capsys):

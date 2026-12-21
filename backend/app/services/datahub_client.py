@@ -79,8 +79,8 @@ class DataHubClient:
                 method,
                 list_url,
                 stage="list",
-                headers={"Authorization": f"Bearer {token}"},
-                data=form,
+                headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+                files={name: (None, value) for name, value in form.items()},
             )
             payload = self._json(list_response)
 

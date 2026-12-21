@@ -4,7 +4,7 @@
 
 執行入口為專案根目錄的 `./scripts/test_datahub_connectivity.sh`。它使用 Backend 的設定檔載入順序（`ENV_FILE`、`/home/app/config/.env`、`backend/.env`），但 HTTP 診斷使用 curl。正式 Backend 使用 httpx 且會繼承環境 Proxy 設定；腳本 Direct Mode 通過不能推論 Backend 的網路路徑也通過。
 
-必備工具：Bash、Python 3.12 與 Backend 已安裝的依賴、curl。DNS/TCP 由 Python 標準函式庫檢查，不需要 `dig` 或 `nc`。無需 `jq`。需要 `DATAHUB_TOKEN_URL`、`DATAHUB_LIST_URL`、`DATAHUB_CLIENT_ID`（預設 `learnpoints`）、`DATAHUB_CLIENT_SECRET`；`DATAHUB_LIST_METHOD` 僅允許 GET/POST，預設 GET。Token 是 GET 請求搭配 JSON body，名單帶 Bearer Token 與表單欄位 `systemName=opendatacenter`、`user=<client id>`、`action=GET`、`object=/read/sinicacal.json`。正式機診斷使用的 Token URL 為 `https://datahub.its.sinica.edu.tw/datahubcenter/accesstoken`，名單 URL 為 `https://datahub.its.sinica.edu.tw/datahubcenter/read/sinicacal.json`。
+必備工具：Bash、Python 3.12 與 Backend 已安裝的依賴、curl。DNS/TCP 由 Python 標準函式庫檢查，不需要 `dig` 或 `nc`。無需 `jq`。需要 `DATAHUB_TOKEN_URL`、`DATAHUB_LIST_URL`、`DATAHUB_CLIENT_ID`（預設 `learnpoints`）、`DATAHUB_CLIENT_SECRET`；`DATAHUB_LIST_METHOD` 僅允許 GET/POST，預設 GET。Token 是 GET 請求搭配 JSON body；名單預設是 GET 請求，帶 Bearer Token、`Accept: application/json` 與 multipart/form-data 文字欄位 `systemName=opendatacenter`、`user=<client id>`、`action=GET`、`object=/read/notfinish.json`。正式機診斷使用的 Token URL 為 `https://datahub.its.sinica.edu.tw/datahubcenter/accesstoken`，名單 URL 為 `https://datahub.its.sinica.edu.tw/datahubcenter/read/notfinish.json`。
 
 | 模式 | 指令參數 | 傳送憑證 | 取得原始名單的條件 |
 | --- | --- | --- | --- |
