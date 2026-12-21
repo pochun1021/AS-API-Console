@@ -21,7 +21,7 @@ except ImportError as exc:
     get_settings = None
     MISSING_MODULE = exc.name or "Backend dependency"
 
-STAGES = ("C01", "C02", "C03", "C04", "C05", "C06")
+STAGES = ("C01", "C02", "C03")
 PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
            "http_proxy", "https_proxy", "all_proxy", "no_proxy")
 WRITE_OUT = "|".join(("%{http_code}", "%{remote_ip}", "%{time_namelookup}",
@@ -285,18 +285,19 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
         report(results, "C01", "FAIL", f"UNEXPECTED_URL DATAHUB_LIST_URL expected={PRODUCTION_LIST_URL}")
     elif not probe_only and (issues := configuration_issues(settings)):
         report(results, "C01", "FAIL", "MISSING_CONFIGURATION " + ", ".join(issues))
-    else:
-        report(results, "C01", "PASS", f"curl available; mode={mode}")
     if results["C01"] == "FAIL":
         for stage in STAGES[1:]:
             report(results, stage, "SKIP", "C01 prerequisite")
         return results
     host, port, _ = endpoint(token_url)
     status, reason = dns_tcp(host, port, connect)
-    report(results, "C02", status, reason)
+    if status == "FAIL":
+        report(results, "C01", "FAIL", reason)
+    else:
+        report(results, "C01", "PASS", f"curl available; mode={mode} {reason}")
     if mode == "direct" and status == "FAIL":
-        for stage in STAGES[2:]:
-            report(results, stage, "SKIP", "C02 prerequisite")
+        for stage in STAGES[1:]:
+            report(results, stage, "SKIP", "C01 prerequisite")
         return results
     if probe_only:
         http, error, payload = request(token_url, mode, connect, total)
@@ -304,32 +305,28 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
         http, error, payload = request(token_url, mode, connect, total, method="POST",
                                        body={"clientId": settings.datahub_client_id,
                                              "clientSecret": settings.datahub_client_secret})
-    if http and (error in {"", "INVALID_JSON"} or probe_only and error == "HTTP_ERROR"):
-        report(results, "C03", "PASS", f"http={http}" + (" credential-free probe" if probe_only else ""))
-    else:
+    if not (http and (error in {"", "INVALID_JSON"} or probe_only and error == "HTTP_ERROR")):
         category = "AUTH_ERROR" if http in {401, 403} else error or "NETWORK_ERROR"
-        report(results, "C03", "FAIL", f"{category} http={http}")
-        for stage in STAGES[3:]:
-            report(results, stage, "SKIP", "C03 prerequisite")
+        report(results, "C02", "FAIL", f"{category} http={http}")
+        report(results, "C03", "SKIP", "C02 prerequisite")
         return results
     if probe_only:
-        for stage in STAGES[3:]:
-            report(results, stage, "SKIP", "compare uses credential-free default probe")
+        report(results, "C02", "PASS", f"http={http} credential-free probe")
+        report(results, "C03", "SKIP", "compare uses credential-free default probe")
         return results
     method = (settings.datahub_list_method or "").strip().upper() or "GET"
     if error:
-        report(results, "C04", "FAIL", f"{error} http={http}")
+        report(results, "C02", "FAIL", f"{error} http={http}")
     elif isinstance(payload, dict) and "errMsg" in payload:
-        report(results, "C04", "FAIL", "API_ERROR token errMsg")
+        report(results, "C02", "FAIL", "API_ERROR token errMsg")
     elif not isinstance(payload, dict) or not isinstance(payload.get("accessToken"), str) or not payload["accessToken"].strip():
         payload_type = "object" if isinstance(payload, dict) else type(payload).__name__
         field_type = type(payload.get("accessToken")).__name__ if isinstance(payload, dict) else "absent"
-        report(results, "C04", "FAIL", f"TOKEN_MISSING payload_type={payload_type} accessToken_type={field_type}")
+        report(results, "C02", "FAIL", f"TOKEN_MISSING payload_type={payload_type} accessToken_type={field_type}")
     else:
-        report(results, "C04", "PASS")
-    if results["C04"] == "FAIL":
-        for stage in STAGES[4:]:
-            report(results, stage, "SKIP", "C04 prerequisite")
+        report(results, "C02", "PASS", f"http={http}")
+    if results["C02"] == "FAIL":
+        report(results, "C03", "SKIP", "C02 prerequisite")
         return results
     form = {"systemName": "opendatacenter", "user": settings.datahub_client_id,
             "action": "GET", "object": "/read/sinicacal.json"}
@@ -338,12 +335,10 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
                                     is_list_request=True)
     if error and error != "INVALID_JSON":
         reason = "AUTH_ERROR" if http in {401, 403} else "LIST_API_ERROR" if error == "HTTP_ERROR" else error
-        report(results, "C05", "FAIL", f"{reason} http={http}")
-        report(results, "C06", "SKIP", "C05 prerequisite")
+        report(results, "C03", "FAIL", f"{reason} http={http}")
     else:
-        report(results, "C05", "PASS", f"http={http}")
-        report(results, "C06", "FAIL" if error else "PASS",
-               "INVALID_JSON" if error else "JSON syntax valid; list schema not checked")
+        report(results, "C03", "FAIL" if error else "PASS",
+               f"http={http} " + ("INVALID_JSON" if error else "JSON syntax valid; list schema not checked"))
     return results
 
 
@@ -377,14 +372,14 @@ def main() -> int:
     mode = "compare" if args.compare else "default" if args.default else "direct"
     if mode == "default":
         selected = run_mode("default", settings, args.connect_timeout, args.total_timeout)
-        checked_stages = STAGES[0:1] + STAGES[2:5]
+        checked_stages = STAGES[1:]
     else:
         selected = run_mode("direct", settings, args.connect_timeout, args.total_timeout)
-        checked_stages = STAGES[:5]
-    partial = all(selected[stage] == "PASS" for stage in checked_stages) and selected["C06"] == "PASS"
+        checked_stages = STAGES
+    partial = all(selected[stage] == "PASS" for stage in checked_stages)
     if mode == "compare":
         default = run_mode("default", settings, args.connect_timeout, args.total_timeout, probe_only=True)
-        partial = partial and default["C03"] == "PASS"
+        partial = partial and default["C02"] == "PASS"
     print(f"OVERALL {'PARTIAL' if partial else 'FAIL'} mode={mode} shell_exit=1")
     return 1
 

@@ -8,31 +8,31 @@
 
 | 模式 | 指令參數 | 傳送憑證 | 取得原始名單的條件 |
 | --- | --- | --- | --- |
-| Direct | 無參數或 `--direct` | 僅直連 | C01–C06 PASS；C06 僅檢查 JSON 語法 |
-| Default | `--default` | 經環境預設路徑，可能經 Proxy | C01、C03–C06 PASS；C02 為目標直連診斷，C06 僅檢查 JSON 語法 |
-| Compare | `--compare` | 完整 Direct；Default 僅無憑證 GET 探測 | Direct C01–C06 與 Default C03 PASS；C06 僅檢查 JSON 語法 |
+| Direct | 無參數或 `--direct` | 僅直連 | C01–C03 PASS；C03 僅檢查 JSON 語法 |
+| Default | `--default` | 經環境預設路徑，可能經 Proxy | C02–C03 PASS；C01 為目標直連診斷，C03 僅檢查 JSON 語法 |
+| Compare | `--compare` | 完整 Direct；Default 僅無憑證 GET 探測 | Direct C01–C03 與 Default C02 PASS；C03 僅檢查 JSON 語法 |
 
-取得原始名單後，先印出內容，再於 C06 檢查 JSON 語法。語法有效時，因尚未檢查名單陣列與欄位，整體為 `PARTIAL` 且 shell exit code 為 `1`；語法無效時為 `FAIL`。兩者都不能當作名單契約通過。Compare Mode 若 Direct 取得原始名單、Default 失敗，整體為 FAIL，保留各模式結果。Default Mode 會讓正式憑證及 Token 經過目前環境選用的 Proxy；只有在系統管理者確認 Proxy 信任與允許傳送憑證後才使用。
+取得原始名單後，先印出內容，再於 C03 檢查 JSON 語法。語法有效時，因尚未檢查名單陣列與欄位，整體為 `PARTIAL` 且 shell exit code 為 `1`；語法無效時為 `FAIL`。兩者都不能當作名單契約通過。Compare Mode 若 Direct 取得原始名單、Default 失敗，整體為 FAIL，保留各模式結果。Default Mode 會讓正式憑證及 Token 經過目前環境選用的 Proxy；只有在系統管理者確認 Proxy 信任與允許傳送憑證後才使用。
 
-腳本不更改環境或全域 Proxy。`APP_ENV=prod` 時，C01 在任何網路請求前精確比對上述兩個 URL；不符則回報 `UNEXPECTED_URL` 與正確網址，中止測試並提示修正設定檔，適用於 Direct、Default、Compare 模式。C01 也檢查工具與設定並顯示哪些 Proxy 變數存在（不顯示值）；C02 解析目標 DNS 並做直連 TCP；C03 以 JSON POST 呼叫 Token API 並檢查 TLS/HTTP，先印出最多 4096 位元組、遮蔽敏感字元的回應預覽；C04 才檢查原始回應的 JSON、`errMsg` 及非空 `accessToken`，解析失敗另列位元組數與錯誤位置；C05 帶 Bearer Token 呼叫設定的名單 API 並先輸出原始回應；C06 再檢查名單是否為有效 JSON，暫不驗證陣列與欄位。`--compare` 的 Default 部分僅做無憑證 GET 探測，不代表 Token API 驗證。前置失敗時相依階段 SKIP。curl 輸出的 `dns_at_s`、`tcp_at_s`、`tls_at_s`、`first_byte_at_s` 是請求起點至該事件的累積秒數，不是各階段個別耗時。無充分證據的逾時列為 `TIMEOUT_UNDETERMINED`。所有模式均保持 TLS 憑證驗證。
+腳本不更改環境或全域 Proxy。`APP_ENV=prod` 時，C01 在任何網路請求前精確比對上述兩個 URL；不符則回報 `UNEXPECTED_URL` 與正確網址，中止測試並提示修正設定檔，適用於 Direct、Default、Compare 模式。C01 檢查工具與設定、顯示哪些 Proxy 變數存在（不顯示值），並解析目標 DNS 與做直連 TCP；C02 以 JSON POST 呼叫 Token API，檢查 TLS/HTTP，先印出最多 4096 位元組、遮蔽敏感字元的回應預覽，再檢查原始回應的 JSON、`errMsg` 及非空 `accessToken`，解析失敗另列位元組數與錯誤位置；C03 帶 Bearer Token 呼叫設定的名單 API，先輸出原始回應，再檢查 HTTP 與 JSON 語法，暫不驗證陣列與欄位。`--compare` 的 Default 部分僅做無憑證 GET 探測，不代表 Token API 驗證。前置失敗時相依階段 SKIP。curl 輸出的 `dns_at_s`、`tcp_at_s`、`tls_at_s`、`first_byte_at_s` 是請求起點至該事件的累積秒數，不是各階段個別耗時。無充分證據的逾時列為 `TIMEOUT_UNDETERMINED`。所有模式均保持 TLS 憑證驗證。
 
-失敗列會指出固定錯誤分類與檢查提示；缺少設定時列出環境變數名稱。例如 `C01 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET` 表示應檢查指定設定檔中的該欄位。名單 API 的原始回應（包含 GET 取得的檔案內容）預設會印出，以供人工診斷；此輸出可能包含個資，僅供執行者在安全環境檢視，分享前須移除敏感資料。Token API 僅顯示遮蔽敏感字元的回應預覽，不顯示原始 Token 或憑證；C04 若解析失敗，另顯示回應位元組數與解析錯誤位置，名單請求仍會 SKIP。
+失敗列會指出固定錯誤分類與檢查提示；缺少設定時列出環境變數名稱。例如 `C01 FAIL MISSING_CONFIGURATION missing=DATAHUB_CLIENT_SECRET` 表示應檢查指定設定檔中的該欄位。名單 API 的原始回應（包含 GET 取得的檔案內容）預設會印出，以供人工診斷；此輸出可能包含個資，僅供執行者在安全環境檢視，分享前須移除敏感資料。Token API 僅顯示遮蔽敏感字元的回應預覽，不顯示原始 Token 或憑證；C02 若解析失敗，另顯示回應位元組數與解析錯誤位置，名單請求仍會 SKIP。
 
 ## 正式主機指令（Phase B，待人工審查後執行）
 
 ```bash
 cd /home/app/AS-API-Console
-sudo -u asapic -H bash -lc 'cd /home/app/AS-API-Console && ENV_FILE=/home/app/config/.env ./scripts/test_datahub_connectivity.sh --compare --connect-timeout 3 --total-timeout 10'
+sudo -u asapic -H bash -lc 'cd /home/app/AS-API-Console && ./scripts/test_datahub_connectivity.sh'
 ```
 
-如只驗證直連，改用 `--direct`；確認 Proxy 可承載憑證後才用 `--default`。腳本不接受命令列 Secret，憑證只從設定檔讀取。不要開啟 `set -x`、curl verbose、`--insecure`，也不要貼出設定檔或完整 HTTP 回應。因名單欄位尚未驗證，JSON 語法通過時 `OVERALL PARTIAL` 的 shell exit code 仍為 `1`；須依 `PARTIAL` 或 `FAIL` 與 C01–C06 的分類判讀，不能把 `PARTIAL` 當成驗收通過。正式 API 認證失敗須分清 401/403、`errMsg`、無效 Token 與網路錯誤。
+如只驗證直連，改用 `--direct`；確認 Proxy 可承載憑證後才用 `--default`。腳本不接受命令列 Secret，憑證只從設定檔讀取。不要開啟 `set -x`、curl verbose、`--insecure`，也不要貼出設定檔或完整 HTTP 回應。因名單欄位尚未驗證，JSON 語法通過時 `OVERALL PARTIAL` 的 shell exit code 仍為 `1`；須依 `PARTIAL` 或 `FAIL` 與 C01–C03 的分類判讀，不能把 `PARTIAL` 當成驗收通過。正式 API 認證失敗須分清 401/403、`errMsg`、無效 Token 與網路錯誤。
 
 安全收集診斷紀錄（由執行者保存並審查分享範圍）：
 
 ```bash
 umask 077
 log_file="$(mktemp /tmp/datahub-check.XXXXXX)"
-ENV_FILE=/home/app/config/.env ./scripts/test_datahub_connectivity.sh --compare >"$log_file" 2>&1
+./scripts/test_datahub_connectivity.sh >"$log_file" 2>&1
 check_exit=$?
 printf 'exit=%s log=%s\n' "$check_exit" "$log_file"
 ```
@@ -44,7 +44,7 @@ printf 'exit=%s log=%s\n' "$check_exit" "$log_file"
 ```bash
 docker ps --format '{{.Names}}'
 docker exec <backend-container> sh -lc 'pwd; command -v curl; command -v python3'
-docker exec <backend-container> sh -lc 'cd /home/app/AS-API-Console && ENV_FILE=/home/app/config/.env ./scripts/test_datahub_connectivity.sh --compare'
+docker exec <backend-container> sh -lc 'cd /home/app/AS-API-Console && ./scripts/test_datahub_connectivity.sh'
 ```
 
 容器路徑若與範例不同，使用實際掛載路徑。不要使用 `docker inspect`、`env` 或 `set -x` 印出 Secret；腳本 C01 已列出 Proxy 變數名稱。
@@ -53,11 +53,11 @@ docker exec <backend-container> sh -lc 'cd /home/app/AS-API-Console && ENV_FILE=
 
 - [ ] B01：確認執行使用者、設定檔、curl/Python 版本及必要憑證存在。
 - [ ] B02：核對 DNS 解析 IP 與實際連線 IP，確認是否為預期 DataHub 位址。
-- [ ] B03：C02/C03 取得 TCP、TLS、HTTP 證據；HTTP 的 JWT/OPA 回應不當成 Timeout。
-- [ ] B04：Compare Mode 保留 Direct/Default 各自結果；若差異存在，記錄 Proxy 變數名稱及網路路徑。
-- [ ] B05：C04 Token API 以正式設定成功取 Token；不分享 Token。
-- [ ] B06：C05 正式未完訓名單端點成功；不分享名單。
-- [ ] B07：C06 JSON 語法通過；名單陣列與欄位驗證暫緩，需另行確認資料契約後才能完成正式驗收。
+- [ ] B03：C01/C02 取得 TCP、TLS、HTTP 證據；HTTP 的 JWT/OPA 回應不當成 Timeout。
+- [ ] B04：記錄腳本的直連路徑與正式 Backend 使用的網路路徑；若有差異，記錄 Proxy 變數名稱。
+- [ ] B05：C02 Token API 以正式設定成功取 Token；不分享 Token。
+- [ ] B06：C03 正式未完訓名單端點成功；不分享名單。
+- [ ] B07：C03 JSON 語法通過；名單陣列與欄位驗證暫緩，需另行確認資料契約後才能完成正式驗收。
 - [ ] B08：分享前檢查紀錄沒有 Secret、Token、Authorization 或個資。
 - [ ] B09：核對每階段狀態、HTTP/curl exit code、整體結論與 shell exit code。
 - [ ] 若 Backend 在容器中，重做同等檢查並比較 Host/容器 DNS、Proxy 變數及路徑。
