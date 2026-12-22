@@ -29,7 +29,6 @@ WRITE_OUT = "|".join(("%{http_code}", "%{remote_ip}", "%{time_namelookup}",
                       "%{time_starttransfer}", "%{time_total}"))
 FIELDS = ("sso", "name", "phone", "email", "instName")
 PRODUCTION_TOKEN_URL = "https://datahub.its.sinica.edu.tw/datahubcenter/accesstoken"
-PRODUCTION_LIST_URL = "https://datahub.its.sinica.edu.tw/datahubcenter/read/notfinish.json"
 TOKEN_PREVIEW_BYTES = 4096
 HINTS = {
     "MISSING_DEPENDENCY": "請確認 curl、Python 3.12 與 Backend 依賴已安裝；curl 須支援診斷時間欄位",
@@ -282,8 +281,6 @@ def run_mode(mode: str, settings: object, connect: float, total: float, *, probe
         report(results, "C01", "FAIL", "MISSING_CONFIGURATION invalid=DATAHUB_TOKEN_URL (URL/HTTPS)")
     elif settings.app_env.lower() == "prod" and token_url != PRODUCTION_TOKEN_URL:
         report(results, "C01", "FAIL", f"UNEXPECTED_URL DATAHUB_TOKEN_URL expected={PRODUCTION_TOKEN_URL}")
-    elif settings.app_env.lower() == "prod" and list_url != PRODUCTION_LIST_URL:
-        report(results, "C01", "FAIL", f"UNEXPECTED_URL DATAHUB_LIST_URL expected={PRODUCTION_LIST_URL}")
     elif not probe_only and (issues := configuration_issues(settings)):
         report(results, "C01", "FAIL", "MISSING_CONFIGURATION " + ", ".join(issues))
     if results["C01"] == "FAIL":

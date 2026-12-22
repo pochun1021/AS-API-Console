@@ -279,28 +279,41 @@ def test_production_rejects_cleartext_urls(hub, monkeypatch, capsys):
     assert not state["seen"]
 
 
-@pytest.mark.parametrize(("field", "wrong_url", "expected_url"), [
-    ("datahub_token_url", "https://datahub.its.sinica.edu.tw/datahubcenter/other-token",
-     diagnostic.PRODUCTION_TOKEN_URL),
-    ("datahub_list_url", "https://datahub.its.sinica.edu.tw/datahubcenter/read/other.json",
-     diagnostic.PRODUCTION_LIST_URL),
-])
 @pytest.mark.parametrize("args", [(), ("--default",), ("--compare",)])
-def test_production_rejects_unexpected_datahub_urls_before_requests(
-    hub, monkeypatch, capsys, field, wrong_url, expected_url, args,
-):
+def test_production_rejects_unexpected_token_url_before_requests(hub, monkeypatch, capsys, args):
     state, settings = hub
     settings.app_env = "prod"
-    settings.datahub_token_url = diagnostic.PRODUCTION_TOKEN_URL
-    settings.datahub_list_url = diagnostic.PRODUCTION_LIST_URL
-    setattr(settings, field, wrong_url)
+    settings.datahub_token_url = "https://datahub.its.sinica.edu.tw/datahubcenter/other-token"
     code, output = run_cli(monkeypatch, capsys, settings, *args)
     assert code == 1
-    assert f"C01 FAIL UNEXPECTED_URL {field.upper()} expected={expected_url}" in output
+    assert f"C01 FAIL UNEXPECTED_URL DATAHUB_TOKEN_URL expected={diagnostic.PRODUCTION_TOKEN_URL}" in output
     assert "提示：請修正正式機設定檔中的 DataHub URL" in output
     assert "C02 SKIP C01 prerequisite" in output
     assert "C03 SKIP C01 prerequisite" in output
     assert not state["seen"]
+
+
+@pytest.mark.parametrize("args", [(), ("--default",), ("--compare",)])
+def test_production_uses_configured_list_url(hub, monkeypatch, capsys, args):
+    _, settings = hub
+    settings.app_env = "prod"
+    settings.datahub_token_url = diagnostic.PRODUCTION_TOKEN_URL
+    settings.datahub_list_url = "https://datahub.example/new-list"
+    seen = []
+
+    def fake_request(url, mode, connect, total, **kwargs):
+        seen.append((url, kwargs))
+        if url == settings.datahub_token_url:
+            return 200, "", {"accessToken": "fixture-token"}
+        return 200, "", []
+
+    monkeypatch.setattr(diagnostic.shutil, "which", lambda _: "/usr/bin/curl")
+    monkeypatch.setattr(diagnostic, "dns_tcp", lambda *_: ("PASS", "connected"))
+    monkeypatch.setattr(diagnostic, "request", fake_request)
+    code, output = run_cli(monkeypatch, capsys, settings, *args)
+    assert code == 1 and "OVERALL PARTIAL" in output
+    assert any(url == settings.datahub_list_url and kwargs.get("token") == "fixture-token"
+               for url, kwargs in seen)
 
 
 def test_t15_t16_missing_tool_and_skips(hub, monkeypatch, capsys):
