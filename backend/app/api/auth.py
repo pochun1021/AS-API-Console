@@ -285,19 +285,6 @@ def oauth_callback(
             error_code="OAUTH_SERVICE_UNAVAILABLE", request_id=request_id, detail="oauth_exchange_failed"
         )
 
-    if not current_settings.fisa_sysid_is_datahub_sso_confirmed:
-        _clear_login_session(request)
-        redirect = _log_auth_audit_or_redirect(
-            request=request, audit=audit,
-            request_id=request_id,
-            payload={"provider": provider, "request_id": request_id, "result": "failure", "error_code": "TRAINING_IDENTITY_UNAVAILABLE"},
-        )
-        if redirect is not None:
-            return redirect
-        return _build_login_denied_redirect(
-            request, error_code="TRAINING_IDENTITY_UNAVAILABLE", request_id=request_id, detail="identity"
-        )
-
     eligibility = LoginEligibilityService(
         whitelist_repo=SQLAlchemyWhitelistRepository(db),
         admin_repo=SQLAlchemyAdminRepository(db),

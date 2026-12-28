@@ -102,14 +102,13 @@ def _mock_services(monkeypatch, *, listing=None, token_status=200, token_timeout
     return calls
 
 
-def _env(monkeypatch, *, confirmed=True, allowed_titles="RS01"):
+def _env(monkeypatch, *, allowed_titles="RS01"):
     values = {
         "APP_ENV": "prod", "APP_DOMAIN": "https://api.ascs.sinica.edu.tw/main",
         "OAUTH_AUTH_URI": "https://fisa.example/authorize",
         "OAUTH_TOKEN_URI": "https://fisa.example/token",
         "OAUTH_BASIC_URI": "https://fisa.example/basic",
         "OAUTH_CLIENT_ID": "fixture-client", "OAUTH_CLIENT_SECRET": "fixture-secret",
-        "FISA_SYSID_IS_DATAHUB_SSO_CONFIRMED": str(confirmed).lower(),
         "DATAHUB_TOKEN_URL": "https://datahub.example/token",
         "DATAHUB_LIST_URL": "https://datahub.example/list",
         "DATAHUB_CLIENT_ID": "fixture-hub", "DATAHUB_CLIENT_SECRET": "fixture-hub-secret",
@@ -251,10 +250,11 @@ def test_datahub_list_schema_failure_names_missing_field(client, monkeypatch):
     _assert_no_auth(client)
 
 
-def test_unconfirmed_mapping_blocks_login_before_datahub(client, monkeypatch):
-    _env(monkeypatch, confirmed=False)
+def test_legacy_mapping_flag_does_not_block_datahub_lookup(client, monkeypatch):
+    _env(monkeypatch)
+    monkeypatch.setenv("FISA_SYSID_IS_DATAHUB_SSO_CONFIRMED", "false")
     calls = _mock_services(monkeypatch)
     response = _callback(client)
-    assert response.headers["location"].startswith("/main/login-denied?stage=training&error=TRAINING_IDENTITY_UNAVAILABLE&request_id=")
-    assert calls == ["/token", "/basic"]
-    _assert_no_auth(client)
+    assert response.headers["location"] == "/main/announcements"
+    assert calls == ["/token", "/basic", "/token", "/list"]
+    assert "auth_context" in _session(client)

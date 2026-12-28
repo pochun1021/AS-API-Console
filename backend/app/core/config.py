@@ -73,7 +73,6 @@ class Settings(BaseSettings):
     oauth_client_secret: str | None = None
     oauth_scope: str = "basic"
     oauth_timeout_seconds: float = 10.0
-    fisa_sysid_is_datahub_sso_confirmed: bool = False
     datahub_token_url: str | None = None
     datahub_list_url: str | None = None
     datahub_client_id: str = "learnpoints"
