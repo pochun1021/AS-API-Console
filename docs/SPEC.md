@@ -564,10 +564,11 @@ Base path：`/main/api/v1`
 - FISA identity 必須包含非空字串 `cn`、`chName`、`email`、`instCode`、`sysid`、`tCode`；`sysid` 必須是正整數的 ASCII 十進位字串。auth context 額外保存原始 `raw_sysid` 字串（包含前導零），既有資料庫及准入規則繼續使用整數 `sysid`。
 - 已由需求方確認：FISA 原始 `sysid` 字串精確對應 DataHub `sso`。部署時仍須明確設定 `FISA_SYSID_IS_DATAHUB_SSO_CONFIRMED=true`；未設定時 fail-closed，不能建立 session。比對採字串精確相等，不能轉整數、去前導零或用姓名/email 比對。
 - 登入順序：FISA 驗證 → 可信原始識別字串 → DataHub 未完訓查詢 → 既有 active whitelist(`sysid`)／active admin(`id=sysid`)／`LOGIN_ALLOWED_TITLE_CODES` → auth context、CSRF 與成功稽核 → `{path_base}/announcements`。DataHub 命中時 admin、whitelist 均不得放行；顯示完全一致的「未完成時數訓練，請確認完成後方可登入系統」。空名單只表示未命中，仍須執行既有准入。
-- DataHub token 由後端以 GET 請求、JSON body `clientId`／`clientSecret` 取得；名單請求預設以 GET 呼叫 `DATAHUB_LIST_URL` 設定的網址，帶 Bearer Token、`Accept: application/json` 與 multipart/form-data 文字欄位 `systemName=opendatacenter`、`user=<DATAHUB_CLIENT_ID>`、`action=GET`、`object=/read/notfinish.json`。名單必須為 JSON array，每筆至少有字串 `sso`、`name`、`phone`、`email`、`instName`，且 `sso` 不得為空。HTTP 錯誤、timeout、網路錯誤、無效 JSON、`errMsg`、缺欄或型別錯誤均 fail-closed，顯示「暫時無法驗證未完訓資格，請稍後再試」，不得當成未完訓或空名單。
+- DataHub token 由後端以 GET 請求、JSON body `clientId`／`clientSecret` 取得；名單請求預設以 GET 呼叫 `DATAHUB_LIST_URL` 設定的網址，帶 Bearer Token、`Accept: application/json` 與 multipart/form-data 文字欄位 `systemName=opendatacenter`、`user=<DATAHUB_CLIENT_ID>`、`action=GET`、`object=/read/notfinish.json`。名單必須為 JSON array，每筆至少有字串 `sso`、`name`、`phone`、`email`、`instName`，且 `sso` 不得為空。HTTP 錯誤、timeout、網路錯誤、無效 JSON、`errMsg`、缺欄或型別錯誤均 fail-closed，公開頁顯示「未完訓名單驗證暫時失敗」，不得當成未完訓或空名單。
 - DataHub 連線診斷工具依序報告三階段：C01 檢查設定、工具與目標主機 DNS/TCP 連線；C02 以 GET 請求、JSON body `clientId`／`clientSecret` 呼叫 Token API，連續檢查 HTTP、Token JSON／`errMsg`／非空 `accessToken`；C03 依前述名單請求格式帶 Bearer Token 呼叫名單 API，連續檢查 HTTP 與 JSON 語法。Token API 收到回應後，須先印出保留結構與特殊空白位置、遮蔽字母數字等敏感字元的回應預覽，再以原始回應檢查 JSON、`errMsg` 與非空 `accessToken`；預覽不得洩漏 Token 或憑證。只有成功取得 Token 才可呼叫名單 API。C03 收到名單回應後先輸出原始內容，再檢查是否為有效 JSON；此階段暫不驗證名單陣列與欄位。JSON 語法有效時整體結果為 `PARTIAL` 且 shell exit code 為 `1`，不得視為名單資料契約通過；JSON 無效時 C03 與整體結果均為 `FAIL`。Token 回應若非有效 JSON，C02 另輸出回應位元組數及解析錯誤位置。工具預設直接連線，另提供環境 Proxy 模式及不傳送憑證的比較模式。`APP_ENV=prod` 時，診斷工具在任何網路請求前，須確認 `DATAHUB_TOKEN_URL` 精確等於 `https://datahub.its.sinica.edu.tw/datahubcenter/accesstoken`；不符即於 C01 失敗並提示修正，不送出憑證或 Token。`DATAHUB_LIST_URL` 以設定值為準，但仍須通過 C01 的必要設定與 HTTPS 網址檢查。名單原始回應可能含個資，分享前須審查與移除敏感資料；其離線驗證不代表正式主機驗收。
 - FISA `OAUTH_AUTH_URI`、`OAUTH_TOKEN_URI`、`OAUTH_BASIC_URI`、`OAUTH_CLIENT_ID`、`OAUTH_CLIENT_SECRET`、`OAUTH_SCOPE` 與 `OAUTH_TIMEOUT_SECONDS` 僅在後端設定。正式環境 callback URI 由 `APP_DOMAIN` 與 `APP_ENV` 產生，需與 FISA 註冊值一致。DataHub 連線需設定 `DATAHUB_TOKEN_URL`、`DATAHUB_LIST_URL`、`DATAHUB_CLIENT_ID`、`DATAHUB_CLIENT_SECRET`；`DATAHUB_LIST_METHOD` 未設定或空白時預設 `GET`，填入 `GET` 或 `POST` 時依設定使用，其他值為設定錯誤；`DATAHUB_TIMEOUT_SECONDS` 預設 `3` 秒。正式環境缺少必要設定時 fail-closed。
 - 所有外部 HTTP 請求須設 timeout；後端應用程式的運行紀錄不得記錄 access token、client secret、cookie、外部回應本文、未完訓名單或敏感個資。連線診斷腳本的名單回應輸出依前述規則處理。FISA 登入稽核僅記錄 provider、request ID、結果及固定錯誤分類；`account`、`name`、`email`、`department`、`sysid`、`role` 欄位維持 null。FISA 是否支援 PKCE 尚無可靠契約，確認前不假設可用；後續若支援須加入。
+- 正式登入失敗須以同一 `request_id` 關聯公開頁、`auth_audit_logs` 與主機日誌。公開頁顯示固定關卡（`oauth|training|eligibility|session|audit`）、固定錯誤碼、Request ID，以及伺服器產生且經白名單限制的去敏子步驟與原因分類；不得回顯任意查詢參數或原始錯誤文字。DataHub 名單載入或解析失敗顯示「未完訓名單驗證暫時失敗」，並明示 `token` 取得、`list` 請求或 JSON 解析等實際子步驟；格式錯誤可顯示固定的缺少欄位／欄位型別分類與欄位名稱，不得顯示欄位值。`TRAINING_SERVICE_UNAVAILABLE` 僅用於 DataHub/未完訓檢查失敗；資格資料查詢例外使用 `LOGIN_ELIGIBILITY_UNAVAILABLE`，稽核寫入失敗使用 `LOGIN_AUDIT_UNAVAILABLE`。主機日誌與管理者稽核須記錄相同固定關卡、錯誤碼與去敏分類；DataHub 分類使用 `token|list` 階段與 `configuration|timeout|network|authorization|http|service|schema` 類型，資格與稽核例外僅分類為 `db_operational_error|db_programming_error|db_error|unexpected`。不得記錄或公開原始回應、例外訊息、SQL、憑證或身份資料。稽核寫入失敗時仍須留下同 Request ID 的主機日誌。
 
 ### Auth Login Entry
 
@@ -1245,7 +1246,7 @@ Base path：`/main/api/v1`
   - `sort_by` 僅允許既定欄位白名單；`sort_dir` 僅允許 `asc|desc`。
 - 預設熱資料窗：若未提供 `from/to`，回傳最近 7 天資料。
 - 排序：`created_at desc`（最新優先）。
-- 回傳欄位（精簡）：`created_at`、`provider`、`result`、`account`、`sysid`、`role`、`error_code`、`request_id`。
+- 回傳欄位（精簡）：`created_at`、`provider`、`result`、`account`、`sysid`、`role`、`stage`、`error_code`、`detail`、`request_id`。`stage` 由固定錯誤碼對應為 `oauth|training|eligibility|session|audit`，舊資料或未知碼回 `unknown`，成功紀錄回 `null`；`detail` 僅限固定去敏分類，不得回傳原始例外或第三方回應。管理者表格須顯示 `stage`、`detail`，並可依 `request_id` 查詢。
 - `created_at` 格式需為 UTC `date-time`（RFC 3339，例如 `2026-05-21T08:28:20Z`）。
 - 回傳不得包含敏感憑證資訊（access token、refresh token、password、client secret）。
 
@@ -1451,6 +1452,7 @@ Base path：`/main/api/v1`
 54. FISA identity 使用 `cn/chName/email/instCode/sysid/tCode`，保留原始 `sysid` 字串供 DataHub 精確比對；既有 whitelist/admin/title-code 准入不變，且未完訓命中優先拒絕所有身分。
 55. `{path_base}/login-denied` 必須是公開頁；登入失敗導向 `{path_base}/login-denied?error=LOGIN_NOT_ELIGIBLE` 時，使用者需可直接看到拒絕說明與返回登入操作，且不依賴 `GET {path_base}/api/v1/users/me` 成功。
 55A. API Key 正式上線前，使用者在公開頁點選登入後，前端於呼叫 `{path_base}/login` 前需先顯示公開的 `{path_base}/login-coming-soon` 提示頁；使用者明示點擊後才可真正前往登入入口。未登入使用者瀏覽 `{path_base}/` 或 `{path_base}/usage-examples` 時，不得自動顯示提示頁。登入成功後，`user` 與 `admin` 都需導向 `{path_base}/announcements`。
+55B. 正式 FISA 登入任一關卡失敗時，公開失敗頁需顯示固定關卡、子步驟、去敏原因分類、錯誤碼及 Request ID；DataHub 名單格式失敗須明示「未完訓名單 JSON 解析」、以 `list:schema` 開頭的固定分類（例如 `list:schema:missing_name`），並顯示「未完訓名單驗證暫時失敗」。資格資料查詢失敗須區分特殊人員名單與管理者名單查詢；兩者及職稱代碼皆未命中須明示三項比對結果。管理者登入稽核頁需顯示相同安全分類及關卡，且可依 Request ID 對照主機日誌；登入遭拒或稽核故障時不得保留舊 session，不得向未登入者揭露原始錯誤內容。
 56. `GET {path_base}/api/v1/users/me` 需回傳目前使用者資料與 `csrf_token`；所有 `POST/PATCH` 端點在 session auth 模式下，缺少或錯誤 `X-CSRF-Token` 時需回傳 `403 FORBIDDEN`。
 57. 系統語言僅支援 `zh-TW`、`en`；DB 無偏好時，系統語言命中 `zh*` 顯示中文、命中 `en*` 顯示英文，其他語系 fallback 為英文，並需立即寫回 DB 作為初始偏好。
 58. `GET /main/api/v1/users/preferences/locale` 需回傳目前偏好（`zh-TW|en|null`）；`PATCH` 僅允許 `zh-TW|en`，成功後可立即由 `GET` 讀回。手動切換語言後，重新登入需沿用 DB 偏好，且導覽列、頁標題、按鈕、錯誤/提示訊息與 DataGrid locale 文案需隨語言切換更新。

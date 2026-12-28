@@ -181,6 +181,7 @@ def test_datahub_rejects_invalid_or_failed_list(monkeypatch, listing, status, ex
     with pytest.raises(DataHubError) as raised:
         client.fetch_incomplete_sso()
     assert raised.value.kind == expected
+    assert raised.value.stage == "list"
     assert "invalid token" not in str(raised.value)
 
 
@@ -286,7 +287,7 @@ def test_datahub_failure_invalid_identity_and_audit_failure_never_leave_session(
     gate, existing, audit = _gate(client)
     assert _evaluate(gate).status == GateStatus.SERVICE_UNAVAILABLE
     assert existing.calls == []
-    assert audit.events[0]["detail"] == "service"
+    assert audit.events[0]["detail"] == "list:service"
 
     client, seen = _client(monkeypatch, listing=[])
     gate, existing, audit = _gate(client)
@@ -297,4 +298,46 @@ def test_datahub_failure_invalid_identity_and_audit_failure_never_leave_session(
 
     client, _ = _client(monkeypatch, listing=[_item("00123")])
     gate, _, _ = _gate(client, audit=AuditSpy(fail=True))
-    assert _evaluate(gate).status == GateStatus.SERVICE_UNAVAILABLE
+    result = _evaluate(gate)
+    assert result.status == GateStatus.SERVICE_UNAVAILABLE
+    assert result.error_code == "LOGIN_AUDIT_UNAVAILABLE"
+
+
+def test_eligibility_exception_has_distinct_error_code(monkeypatch, caplog):
+    client, _ = _client(monkeypatch, listing=[])
+
+    class FailingEligibility:
+        def is_eligible(self, **_kwargs):
+            raise RuntimeError("sensitive database text")
+
+    gate, _, audit = _gate(client, existing=FailingEligibility())
+    result = _evaluate(gate)
+    assert result.error_code == "LOGIN_ELIGIBILITY_UNAVAILABLE"
+    assert audit.events[0]["detail"] == "eligibility:unexpected"
+    assert "fixture-request" in caplog.text
+    assert "sensitive database text" not in caplog.text
+
+
+def test_invalid_list_schema_records_safe_stage_and_kind(monkeypatch):
+    client, _ = _client(monkeypatch, listing=[{"sso": "00123"}])
+    gate, _, audit = _gate(client)
+    result = _evaluate(gate)
+    assert result.error_code == "TRAINING_SERVICE_UNAVAILABLE"
+    assert audit.events[0]["detail"] == "list:schema:missing_name"
+
+
+@pytest.mark.parametrize("step", ["whitelist", "admin"])
+def test_eligibility_database_failure_identifies_lookup_step(monkeypatch, step):
+    client, _ = _client(monkeypatch, listing=[])
+
+    def fail(_sysid):
+        raise RuntimeError("private database value")
+
+    whitelist = SimpleNamespace(find_active_by_sysid=fail if step == "whitelist" else lambda _sysid: None)
+    admin = SimpleNamespace(get_active_by_id=fail if step == "admin" else lambda _sysid: None)
+    existing = LoginEligibilityService(whitelist_repo=whitelist, admin_repo=admin)
+    gate, _, audit = _gate(client, existing=existing)
+    result = _evaluate(gate)
+    assert result.error_code == "LOGIN_ELIGIBILITY_UNAVAILABLE"
+    assert result.detail == f"{step}:unexpected"
+    assert audit.events[0]["detail"] == f"{step}:unexpected"

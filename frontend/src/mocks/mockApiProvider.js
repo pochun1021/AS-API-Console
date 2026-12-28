@@ -492,7 +492,9 @@ let authAuditLogs = [
     account: "jane.doe",
     sysid: 123,
     role: "user",
+    stage: null,
     error_code: null,
+    detail: null,
     request_id: "req-auth-001"
   },
   {
@@ -503,7 +505,9 @@ let authAuditLogs = [
     account: null,
     sysid: null,
     role: null,
-    error_code: "LOGIN_NOT_ELIGIBLE",
+    stage: "training",
+    error_code: "TRAINING_SERVICE_UNAVAILABLE",
+    detail: "list:schema",
     request_id: "req-auth-002"
   }
 ];
@@ -1839,7 +1843,9 @@ export const mockApiProvider = {
         account: "jane.doe",
         sysid: 123,
         role: "user",
+        stage: null,
         error_code: null,
+        detail: null,
         request_id: "req-auth-001"
       },
       {
@@ -1850,7 +1856,9 @@ export const mockApiProvider = {
         account: null,
         sysid: null,
         role: null,
-        error_code: "LOGIN_NOT_ELIGIBLE",
+        stage: "training",
+        error_code: "TRAINING_SERVICE_UNAVAILABLE",
+        detail: "list:schema",
         request_id: "req-auth-002"
       }
     ];

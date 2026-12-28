@@ -116,6 +116,7 @@ export default function OperationAuditLogsPage({ auth }) {
   const [loginAccount, setLoginAccount] = useState("");
   const [loginSysid, setLoginSysid] = useState("");
   const [loginRole, setLoginRole] = useState("");
+  const [loginRequestId, setLoginRequestId] = useState("");
   const [loginSortModel, setLoginSortModel] = useState([{ field: "created_at", sort: "desc" }]);
   const [loginLoading, setLoginLoading] = useState(true);
   const [loginError, setLoginError] = useState("");
@@ -154,6 +155,7 @@ export default function OperationAuditLogsPage({ auth }) {
     setLoginAccount("");
     setLoginSysid("");
     setLoginRole("");
+    setLoginRequestId("");
     setLoginPage(0);
   }
 
@@ -206,7 +208,9 @@ export default function OperationAuditLogsPage({ auth }) {
       { field: "account", headerName: t("loginlogs_col_account"), minWidth: 140, flex: 1, filterable: false },
       { field: "sysid", headerName: t("loginlogs_col_sysid"), minWidth: 110, flex: 0.8, filterable: false },
       { field: "role", headerName: t("loginlogs_col_role"), minWidth: 110, flex: 0.8, filterable: false },
+      { field: "stage", headerName: t("loginlogs_col_stage"), minWidth: 170, flex: 1, valueFormatter: (v) => v ? t(`login_stage_${v}`) : "-", filterable: false, sortable: false },
       { field: "error_code", headerName: t("auditlogs_col_error_code"), minWidth: 160, flex: 1.2, filterable: false },
+      { field: "detail", headerName: t("loginlogs_col_detail"), minWidth: 170, flex: 1.1, valueFormatter: (v) => v || "-", filterable: false, sortable: false },
       { field: "request_id", headerName: t("loginlogs_col_request_id"), minWidth: 220, flex: 1.4, filterable: false },
     ],
     [locale, t]
@@ -326,6 +330,7 @@ export default function OperationAuditLogsPage({ auth }) {
             account: loginAccount || undefined,
             sysid: loginSysid.trim() ? loginSysid.trim() : undefined,
             role: loginRole || undefined,
+            request_id: loginRequestId || undefined,
             sort_by: loginSortFields.has(loginSortModel[0]?.field) ? loginSortModel[0].field : "created_at",
             sort_dir: loginSortModel[0]?.sort === "asc" ? "asc" : "desc",
           },
@@ -355,6 +360,7 @@ export default function OperationAuditLogsPage({ auth }) {
     loginPageSize,
     loginResult,
     loginRole,
+    loginRequestId,
     loginSortModel,
     loginSysid,
     loginToDate,
@@ -622,6 +628,14 @@ export default function OperationAuditLogsPage({ auth }) {
               value={loginRole}
               onChange={(e) => {
                 setLoginRole(e.target.value);
+                setLoginPage(0);
+              }}
+            />
+            <TextField
+              label={t("loginlogs_request_id")}
+              value={loginRequestId}
+              onChange={(e) => {
+                setLoginRequestId(e.target.value);
                 setLoginPage(0);
               }}
             />

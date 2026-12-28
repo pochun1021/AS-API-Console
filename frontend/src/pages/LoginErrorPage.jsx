@@ -2,17 +2,15 @@ import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useSearchParams } from "react-router-dom";
 import { useLocale } from "../i18n/locale";
 import { redirectToLogin } from "../utils/navigation";
-
-function valueOrFallback(value, fallback) {
-  return value && value.trim() ? value.trim() : fallback;
-}
+import { getLoginDiagnostic, getLoginFailure, loginSubstepKey, safeRequestId } from "../utils/loginFailure";
 
 export default function LoginErrorPage() {
   const { t } = useLocale();
   const [searchParams] = useSearchParams();
-  const route = valueOrFallback(searchParams.get("route") || "", "unknown");
-  const reason = valueOrFallback(searchParams.get("reason") || "", "unexpected_internal_error");
-  const requestId = valueOrFallback(searchParams.get("request_id") || "", t("login_error_request_id_missing"));
+  const failure = getLoginFailure(searchParams.get("error"));
+  const diagnostic = getLoginDiagnostic(failure.code, searchParams.get("detail"));
+  const substepKey = diagnostic?.stepKey || loginSubstepKey(failure.code);
+  const requestId = safeRequestId(searchParams.get("request_id"));
 
   return (
     <Box
@@ -32,10 +30,13 @@ export default function LoginErrorPage() {
         <Typography variant="body1">{t("login_error_message")}</Typography>
         <Alert severity="error">
           <Stack spacing={0.75}>
-            <Typography variant="body2">{t("login_error_hint")}</Typography>
-            <Typography variant="body2">{`${t("login_error_route_label")}: ${route}`}</Typography>
-            <Typography variant="body2">{`${t("login_error_reason_label")}: ${reason}`}</Typography>
-            <Typography variant="body2">{`${t("login_error_request_id_label")}: ${requestId}`}</Typography>
+            <Typography variant="body1">{t(failure.messageKey)}</Typography>
+            <Typography variant="body2">{`${t("login_failure_stage_label")}: ${t(`login_stage_${failure.stage}`)}`}</Typography>
+            {substepKey ? <Typography variant="body2">{`${t("login_failure_substep_label")}: ${t(substepKey)}`}</Typography> : null}
+            {diagnostic ? <Typography variant="body2">{`${t("login_failure_reason_label")}: ${t(diagnostic.reasonKey).replace("{field}", diagnostic.field || "")}`}</Typography> : null}
+            {diagnostic ? <Typography variant="body2">{`${t("login_failure_detail_label")}: ${diagnostic.code}`}</Typography> : null}
+            <Typography variant="body2">{`${t("login_failure_code_label")}: ${failure.code}`}</Typography>
+            <Typography variant="body2">{`${t("login_error_request_id_label")}: ${requestId || t("login_error_request_id_missing")}`}</Typography>
           </Stack>
         </Alert>
         <Button

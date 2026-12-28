@@ -14,6 +14,9 @@ from app.schemas.common import ErrorResponse
 from app.services.auth_audit_service import AuthAuditService
 from app.services.datahub_client import DataHubError, DataHubErrorKind
 from app.services.login_eligibility_service import LoginEligibilityService
+from app.services.login_diagnostics import (
+    exception_detail, log_login_failure, safe_audit_detail, stage_for_error_code,
+)
 from app.services.oauth_service import OAuthService
 from app.services.login_qualification_gate import (
     GateStatus,
@@ -124,25 +127,49 @@ def _clear_login_session(request: Request) -> None:
     request.session.pop("oauth_state", None)
 
 
-def _build_login_error_redirect(*, route: str, reason: str, request_id: str) -> RedirectResponse:
-    query = urlencode({"route": route, "reason": reason, "request_id": request_id})
+def _build_login_error_redirect(*, error_code: str, request_id: str, detail: str | None = None) -> RedirectResponse:
+    params = {"stage": stage_for_error_code(error_code), "error": error_code, "request_id": request_id}
+    if detail is not None:
+        params["detail"] = safe_audit_detail(detail)
+    query = urlencode(params)
     return RedirectResponse(f"{get_settings().path_base}/login-error?{query}", status_code=302)
+
+
+def _build_login_denied_redirect(
+    request: Request, *, error_code: str, request_id: str, detail: str | None = None
+) -> RedirectResponse:
+    params = {"stage": stage_for_error_code(error_code), "error": error_code, "request_id": request_id}
+    if detail is not None:
+        params["detail"] = safe_audit_detail(detail)
+    query = urlencode(params)
+    return RedirectResponse(_path(request, "/login-denied") + f"?{query}", status_code=302)
 
 
 def _log_auth_audit_or_redirect(
     *,
     request: Request,
     audit: AuthAuditService,
-    route: str,
-    reason: str,
     request_id: str,
     payload: dict,
 ) -> RedirectResponse | None:
+    if payload.get("result") == "failure":
+        log_login_failure(
+            request_id=request_id,
+            error_code=payload["error_code"],
+            detail=payload.get("detail"),
+        )
     try:
         audit.log(**payload)
-    except Exception:
+    except Exception as exc:
         _clear_login_session(request)
-        return _build_login_error_redirect(route=route, reason=reason, request_id=request_id)
+        log_login_failure(
+            request_id=request_id,
+            error_code="LOGIN_AUDIT_UNAVAILABLE",
+            detail=exception_detail("audit", exc),
+        )
+        return _build_login_error_redirect(
+            error_code="LOGIN_AUDIT_UNAVAILABLE", request_id=request_id, detail=exception_detail("audit", exc)
+        )
     return None
 
 
@@ -173,10 +200,17 @@ def login(
         service = OAuthService()
         return RedirectResponse(service.build_login_url(request), status_code=302)
     except ApiError:
-        raise
+        _clear_login_session(request)
+        log_login_failure(request_id=request_id, error_code="LOGIN_REDIRECT_UNAVAILABLE", detail="oauth_redirect_failed")
+        return _build_login_error_redirect(
+            error_code="LOGIN_REDIRECT_UNAVAILABLE", request_id=request_id, detail="oauth_redirect_failed"
+        )
     except Exception:
         _clear_login_session(request)
-        return _build_login_error_redirect(route="login", reason="login_redirect_failed", request_id=request_id)
+        log_login_failure(request_id=request_id, error_code="LOGIN_REDIRECT_UNAVAILABLE", detail="oauth_redirect_failed")
+        return _build_login_error_redirect(
+            error_code="LOGIN_REDIRECT_UNAVAILABLE", request_id=request_id, detail="oauth_redirect_failed"
+        )
 
 
 @router.get(
@@ -206,23 +240,23 @@ def oauth_callback(
     if not login_request_id:
         _clear_login_session(request)
         redirect = _log_auth_audit_or_redirect(
-            request=request, audit=audit, route="auth_callback", reason="audit_log_failed",
+            request=request, audit=audit,
             request_id=request_id,
             payload={"provider": provider, "request_id": request_id, "result": "failure", "error_code": "OAUTH_LOGIN_NOT_STARTED"},
         )
         if redirect is not None:
             return redirect
-        raise ApiError("OAUTH_LOGIN_NOT_STARTED", "oauth login not started", 422)
+        return _build_login_error_redirect(error_code="OAUTH_LOGIN_NOT_STARTED", request_id=request_id)
     if not code:
         _clear_login_session(request)
         redirect = _log_auth_audit_or_redirect(
-            request=request, audit=audit, route="auth_callback", reason="audit_log_failed",
+            request=request, audit=audit,
             request_id=request_id,
             payload={"provider": provider, "request_id": request_id, "result": "failure", "error_code": "OAUTH_CODE_MISSING"},
         )
         if redirect is not None:
             return redirect
-        raise ApiError("OAUTH_CODE_MISSING", "oauth code missing", 422)
+        return _build_login_error_redirect(error_code="OAUTH_CODE_MISSING", request_id=request_id)
 
     try:
         oauth = OAuthService()
@@ -231,27 +265,38 @@ def oauth_callback(
     except ApiError as exc:
         _clear_login_session(request)
         redirect = _log_auth_audit_or_redirect(
-            request=request, audit=audit, route="auth_callback", reason="audit_log_failed",
+            request=request, audit=audit,
             request_id=request_id,
-            payload={"provider": provider, "request_id": request_id, "result": "failure", "error_code": exc.code},
+            payload={"provider": provider, "request_id": request_id, "result": "failure", "error_code": exc.code if exc.code.startswith("OAUTH_") else "OAUTH_SERVICE_UNAVAILABLE"},
         )
         if redirect is not None:
             return redirect
-        raise ApiError(exc.code, f"{exc.message}; request_id={request_id}", exc.status_code) from exc
+        return _build_login_error_redirect(
+            error_code=exc.code if exc.code.startswith("OAUTH_") else "OAUTH_SERVICE_UNAVAILABLE",
+            request_id=request_id,
+        )
     except Exception:
         _clear_login_session(request)
-        return _build_login_error_redirect(route="auth_callback", reason="oauth_exchange_failed", request_id=request_id)
+        redirect = _log_auth_audit_or_redirect(
+            request=request, audit=audit, request_id=request_id,
+            payload={"provider": provider, "request_id": request_id, "result": "failure", "error_code": "OAUTH_SERVICE_UNAVAILABLE", "detail": "oauth_exchange_failed"},
+        )
+        return redirect or _build_login_error_redirect(
+            error_code="OAUTH_SERVICE_UNAVAILABLE", request_id=request_id, detail="oauth_exchange_failed"
+        )
 
     if not current_settings.fisa_sysid_is_datahub_sso_confirmed:
         _clear_login_session(request)
         redirect = _log_auth_audit_or_redirect(
-            request=request, audit=audit, route="auth_callback", reason="audit_log_failed",
+            request=request, audit=audit,
             request_id=request_id,
             payload={"provider": provider, "request_id": request_id, "result": "failure", "error_code": "TRAINING_IDENTITY_UNAVAILABLE"},
         )
         if redirect is not None:
             return redirect
-        return RedirectResponse(_path(request, "/login-denied") + "?error=TRAINING_SERVICE_UNAVAILABLE", status_code=302)
+        return _build_login_denied_redirect(
+            request, error_code="TRAINING_IDENTITY_UNAVAILABLE", request_id=request_id, detail="identity"
+        )
 
     eligibility = LoginEligibilityService(
         whitelist_repo=SQLAlchemyWhitelistRepository(db),
@@ -271,12 +316,12 @@ def oauth_callback(
         request_id=request_id,
     )
     if result.status != GateStatus.ALLOWED:
-        error = {
-            GateStatus.TRAINING_INCOMPLETE: "TRAINING_INCOMPLETE",
-            GateStatus.LOGIN_NOT_ELIGIBLE: "LOGIN_NOT_ELIGIBLE",
-            GateStatus.SERVICE_UNAVAILABLE: "TRAINING_SERVICE_UNAVAILABLE",
-        }[result.status]
-        return RedirectResponse(_path(request, "/login-denied") + f"?error={error}", status_code=302)
+        return _build_login_denied_redirect(
+            request,
+            error_code=result.error_code or "LOGIN_AUDIT_UNAVAILABLE",
+            request_id=request_id,
+            detail=result.detail,
+        )
 
     try:
         request.session["auth_context"] = {
@@ -291,9 +336,15 @@ def oauth_callback(
         ensure_csrf_token(request)
     except Exception:
         _clear_login_session(request)
-        return _build_login_error_redirect(route="auth_callback", reason="session_init_failed", request_id=request_id)
+        redirect = _log_auth_audit_or_redirect(
+            request=request, audit=audit, request_id=request_id,
+            payload={"provider": provider, "request_id": request_id, "result": "failure", "error_code": "LOGIN_SESSION_UNAVAILABLE", "detail": "session_init_failed"},
+        )
+        return redirect or _build_login_error_redirect(
+            error_code="LOGIN_SESSION_UNAVAILABLE", request_id=request_id, detail="session_init_failed"
+        )
     redirect = _log_auth_audit_or_redirect(
-        request=request, audit=audit, route="auth_callback", reason="audit_log_failed",
+        request=request, audit=audit,
         request_id=request_id,
         payload={
             "provider": provider, "request_id": request_id, "result": "success",

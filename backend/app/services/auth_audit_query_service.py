@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import CurrentUser
 from app.core.errors import ApiError
+from app.services.login_diagnostics import safe_audit_detail, stage_for_error_code
 from db.models.auth_audit_logs import AuthAuditLog
 
 
@@ -110,7 +111,9 @@ class AuthAuditQueryService:
                     "account": row.account,
                     "sysid": row.sysid,
                     "role": row.role,
+                    "stage": stage_for_error_code(row.error_code),
                     "error_code": row.error_code,
+                    "detail": safe_audit_detail(row.detail),
                     "request_id": row.request_id,
                 }
                 for row in rows

@@ -65,10 +65,8 @@ export default function App() {
   const isPublicServiceGuideRoute = isServiceGuideRoute && !auth && !hasServiceGuideAuthHint();
 
   function navigateToLoginError(error) {
-    const route = error?.payload?.route || "users_me";
-    const reason = error?.payload?.reason || "session_restore_failed";
     const requestId = error?.payload?.request_id || "";
-    const params = new URLSearchParams({ route, reason });
+    const params = new URLSearchParams({ error: "LOGIN_SESSION_UNAVAILABLE" });
     if (requestId) params.set("request_id", requestId);
     navigate(`/login-error?${params.toString()}`, { replace: true });
   }

@@ -2,21 +2,16 @@ import { Alert, Box, Button, Stack, Typography } from "@mui/material";
 import { useSearchParams } from "react-router-dom";
 import { useLocale } from "../i18n/locale";
 import { redirectToLogin } from "../utils/navigation";
-
-const errorMessageKeyMap = {
-  LOGIN_NOT_ELIGIBLE: "login_denied_reason_not_eligible"
-};
-
-const trainingMessages = {
-  TRAINING_INCOMPLETE: "未完成時數訓練，請確認完成後方可登入系統",
-  TRAINING_SERVICE_UNAVAILABLE: "暫時無法驗證未完訓資格，請稍後再試"
-};
+import { getLoginDiagnostic, getLoginFailure, loginSubstepKey, safeRequestId } from "../utils/loginFailure";
 
 export default function LoginDeniedPage() {
   const { t } = useLocale();
   const [searchParams] = useSearchParams();
-  const errorCode = searchParams.get("error") || "";
-  const reasonKey = errorMessageKeyMap[errorCode] || "login_denied_reason_generic";
+  const failure = getLoginFailure(searchParams.get("error"));
+  const diagnostic = getLoginDiagnostic(failure.code, searchParams.get("detail"));
+  const substepKey = diagnostic?.stepKey || loginSubstepKey(failure.code);
+  const requestId = safeRequestId(searchParams.get("request_id"));
+  const isEligibilityDenial = failure.code === "LOGIN_NOT_ELIGIBLE";
 
   return (
     <Box
@@ -31,10 +26,19 @@ export default function LoginDeniedPage() {
     >
       <Stack spacing={2.5} sx={{ width: "100%", maxWidth: 640 }}>
         <Typography variant="h4" component="h1">
-          {t("login_denied_title")}
+          {t(isEligibilityDenial ? "login_denied_title" : "login_error_title")}
         </Typography>
-        <Typography variant="body1">{t("login_denied_message")}</Typography>
-        <Alert severity="warning">{trainingMessages[errorCode] || t(reasonKey)}</Alert>
+        <Alert severity={isEligibilityDenial || failure.code === "TRAINING_INCOMPLETE" ? "warning" : "error"}>
+          <Stack spacing={0.75}>
+            <Typography variant="body1">{t(failure.messageKey)}</Typography>
+            <Typography variant="body2">{`${t("login_failure_stage_label")}: ${t(`login_stage_${failure.stage}`)}`}</Typography>
+            {substepKey ? <Typography variant="body2">{`${t("login_failure_substep_label")}: ${t(substepKey)}`}</Typography> : null}
+            {diagnostic ? <Typography variant="body2">{`${t("login_failure_reason_label")}: ${t(diagnostic.reasonKey).replace("{field}", diagnostic.field || "")}`}</Typography> : null}
+            {diagnostic ? <Typography variant="body2">{`${t("login_failure_detail_label")}: ${diagnostic.code}`}</Typography> : null}
+            <Typography variant="body2">{`${t("login_failure_code_label")}: ${failure.code}`}</Typography>
+            <Typography variant="body2">{`${t("login_error_request_id_label")}: ${requestId || t("login_error_request_id_missing")}`}</Typography>
+          </Stack>
+        </Alert>
         <Button
           variant="contained"
           onClick={redirectToLogin}

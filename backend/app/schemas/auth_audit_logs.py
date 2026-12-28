@@ -14,7 +14,9 @@ class AuthAuditLogItemResponse(BaseModel):
     account: str | None
     sysid: int | None
     role: str | None
+    stage: Literal["oauth", "training", "eligibility", "session", "audit", "unknown"] | None
     error_code: str | None
+    detail: str | None
     request_id: str
 
     @field_serializer("created_at")

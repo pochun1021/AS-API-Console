@@ -164,7 +164,7 @@ def test_relogin_training_denial_invalidates_previous_auth(client, monkeypatch):
     assert "auth_context" in _session(client)
     listing.append(_item())
     response = _callback(client)
-    assert response.headers["location"].endswith("error=TRAINING_INCOMPLETE")
+    assert response.headers["location"].startswith("/main/login-denied?stage=training&error=TRAINING_INCOMPLETE&request_id=")
     _assert_no_auth(client)
 
 
@@ -172,8 +172,8 @@ def test_callback_without_started_login_clears_session(client, monkeypatch):
     _env(monkeypatch)
     calls = _mock_services(monkeypatch)
     response = client.get("/main/auth/callback?code=fixture-code", follow_redirects=False)
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "OAUTH_LOGIN_NOT_STARTED"
+    assert response.status_code == 302
+    assert response.headers["location"].startswith("/main/login-error?stage=oauth&error=OAUTH_LOGIN_NOT_STARTED&request_id=")
     assert calls == []
     _assert_no_auth(client)
 
@@ -186,7 +186,8 @@ def test_fisa_failure_never_creates_session(client, monkeypatch, kwargs):
     _env(monkeypatch)
     _mock_services(monkeypatch, **kwargs)
     response = _callback(client)
-    assert response.status_code in {401, 422}
+    assert response.status_code == 302
+    assert response.headers["location"].startswith("/main/login-error?stage=oauth&error=")
     _assert_no_auth(client)
 
 
@@ -197,7 +198,7 @@ def test_training_hit_blocks_every_allow_source(client, monkeypatch, allow_sourc
     client.allow_sources.add(allow_source)
     response = _callback(client)
     assert response.status_code == 302
-    assert response.headers["location"].endswith("error=TRAINING_INCOMPLETE")
+    assert response.headers["location"].startswith("/main/login-denied?stage=training&error=TRAINING_INCOMPLETE&request_id=")
     _assert_no_auth(client)
 
 
@@ -227,12 +228,26 @@ def test_logout_clears_fisa_session(client, monkeypatch):
     _assert_no_auth(client)
 
 
-@pytest.mark.parametrize("kwargs", [{"datahub_error": True}, {"listing": {"errMsg": "failed"}}])
-def test_datahub_failure_is_distinct_and_fail_closed(client, monkeypatch, kwargs):
+@pytest.mark.parametrize(("kwargs", "expected_detail"), [
+    ({"datahub_error": True}, "token%3Atimeout"),
+    ({"listing": {"errMsg": "failed"}}, "list%3Aservice"),
+])
+def test_datahub_failure_is_distinct_and_fail_closed(client, monkeypatch, kwargs, expected_detail):
     _env(monkeypatch)
     _mock_services(monkeypatch, **kwargs)
     response = _callback(client)
-    assert response.headers["location"].endswith("error=TRAINING_SERVICE_UNAVAILABLE")
+    assert response.headers["location"].startswith("/main/login-denied?stage=training&error=TRAINING_SERVICE_UNAVAILABLE&request_id=")
+    assert f"&detail={expected_detail}" in response.headers["location"]
+    _assert_no_auth(client)
+
+
+def test_datahub_list_schema_failure_names_missing_field(client, monkeypatch):
+    _env(monkeypatch)
+    _mock_services(monkeypatch, listing=[{"sso": "00123"}])
+    response = _callback(client)
+    assert response.status_code == 302
+    assert "&detail=list%3Aschema%3Amissing_name" in response.headers["location"]
+    assert client.audit_events[-1]["detail"] == "list:schema:missing_name"
     _assert_no_auth(client)
 
 
@@ -240,6 +255,6 @@ def test_unconfirmed_mapping_blocks_login_before_datahub(client, monkeypatch):
     _env(monkeypatch, confirmed=False)
     calls = _mock_services(monkeypatch)
     response = _callback(client)
-    assert response.headers["location"].endswith("error=TRAINING_SERVICE_UNAVAILABLE")
+    assert response.headers["location"].startswith("/main/login-denied?stage=training&error=TRAINING_IDENTITY_UNAVAILABLE&request_id=")
     assert calls == ["/token", "/basic"]
     _assert_no_auth(client)

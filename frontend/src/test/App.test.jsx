@@ -151,18 +151,37 @@ describe("App public auth pages", () => {
   });
 
   test("does not call getCurrentUser on /login-error and renders login error page", async () => {
-    renderApp("/login-error?route=auth_callback&reason=eligibility_check_failed&request_id=req-123");
+    renderApp("/login-error?stage=eligibility&error=LOGIN_ELIGIBILITY_UNAVAILABLE&request_id=req-123");
 
     expect(await screen.findByRole("heading", { name: "Sign-In Failed" })).toBeInTheDocument();
-    expect(screen.getByText("Failed Route: auth_callback")).toBeInTheDocument();
-    expect(screen.getByText("Failure Reason: eligibility_check_failed")).toBeInTheDocument();
+    expect(screen.getByText("Failed step: Sign-in eligibility lookup")).toBeInTheDocument();
+    expect(screen.getByText("Error code: LOGIN_ELIGIBILITY_UNAVAILABLE")).toBeInTheDocument();
     expect(screen.getByText("Request ID: req-123")).toBeInTheDocument();
     expect(provider.getCurrentUser).not.toHaveBeenCalled();
   });
 
+  test("training list failure shows safe step and request ID without a session", async () => {
+    renderApp("/login-denied?error=TRAINING_SERVICE_UNAVAILABLE&detail=list%3Aschema%3Amissing_name&request_id=req-456");
+
+    expect(await screen.findByRole("heading", { name: "Sign-In Failed" })).toBeInTheDocument();
+    expect(screen.getByText("Training list verification is temporarily unavailable. Please try again later.")).toBeInTheDocument();
+    expect(screen.getByText("Failed step: Training list verification")).toBeInTheDocument();
+    expect(screen.getByText("Blocked at: Training list JSON parsing")).toBeInTheDocument();
+    expect(screen.getByText("Reason: The list is missing required field name.")).toBeInTheDocument();
+    expect(screen.getByText("Diagnostic category: list:schema:missing_name")).toBeInTheDocument();
+    expect(screen.getByText("Request ID: req-456")).toBeInTheDocument();
+    expect(provider.getCurrentUser).not.toHaveBeenCalled();
+  });
+
+  test("public failure page rejects unrecognized diagnostic text", async () => {
+    renderApp("/login-denied?error=TRAINING_SERVICE_UNAVAILABLE&detail=private-database-text&request_id=req-789");
+    expect(await screen.findByRole("heading", { name: "Sign-In Failed" })).toBeInTheDocument();
+    expect(screen.queryByText(/private-database-text/)).not.toBeInTheDocument();
+  });
+
   test("retry button on login error page redirects to /main/login", async () => {
     const user = userEvent.setup();
-    renderApp("/login-error?route=auth_callback&reason=audit_log_failed&request_id=req-2");
+    renderApp("/login-error?error=LOGIN_AUDIT_UNAVAILABLE&request_id=req-2");
 
     await user.click(await screen.findByRole("button", { name: "Sign In Again" }));
     expect(navigation.redirectToLogin).toHaveBeenCalledTimes(1);
@@ -196,7 +215,8 @@ describe("App public auth pages", () => {
     renderApp("/apply");
 
     expect(await screen.findByRole("heading", { name: "Sign-In Failed" })).toBeInTheDocument();
-    expect(await screen.findByText("Failed Route: /main/api/v1/users/me")).toBeInTheDocument();
+    expect(await screen.findByText("Failed step: Sign-in session setup")).toBeInTheDocument();
+    expect(screen.getByText("Error code: LOGIN_SESSION_UNAVAILABLE")).toBeInTheDocument();
     expect(await screen.findByText("Request ID: req-users-me-1")).toBeInTheDocument();
     expect(navigation.redirectToLogin).not.toHaveBeenCalled();
   });

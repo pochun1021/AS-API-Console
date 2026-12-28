@@ -44,6 +44,7 @@ test("admin can switch to login logs tab and view login entries", async () => {
   expect(await screen.findByText("jane.doe")).toBeInTheDocument();
   expect(screen.getByText("req-auth-001")).toBeInTheDocument();
   expect(screen.getByRole("columnheader", { name: "Provider" })).toBeInTheDocument();
+  expect(screen.getByText("list:schema")).toBeInTheDocument();
 });
 
 test("admin can switch to scheduler logs tab and view scheduler entries", async () => {
@@ -137,6 +138,7 @@ test("login audit filters send full server-side query params", async () => {
   await user.type(screen.getByLabelText("帳號"), "jane");
   await user.type(screen.getByLabelText("SysID"), "123");
   await user.type(screen.getByLabelText("角色"), "user");
+  await user.type(screen.getByLabelText("Request ID"), "req-auth-001");
   await user.click(await screen.findByRole("columnheader", { name: "帳號" }));
 
   await waitFor(() => {
@@ -145,6 +147,7 @@ test("login audit filters send full server-side query params", async () => {
         account: "jane",
         sysid: "123",
         role: "user",
+        request_id: "req-auth-001",
         sort_by: "account",
         sort_dir: "asc"
       }),

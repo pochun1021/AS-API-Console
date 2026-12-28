@@ -185,7 +185,8 @@ def test_auth_audit_logs_support_full_server_side_query_contract(client, admin_h
         rows[1].account = "john.admin"
         rows[1].sysid = 1001
         rows[1].role = "admin"
-        rows[1].error_code = "LOGIN_NOT_ELIGIBLE"
+        rows[1].error_code = "LOGIN_ELIGIBILITY_UNAVAILABLE"
+        rows[1].detail = "eligibility:db_operational_error"
         rows[1].request_id = "req-auth-beta"
         session.commit()
 
@@ -202,6 +203,8 @@ def test_auth_audit_logs_support_full_server_side_query_contract(client, admin_h
     assert body["items"][0]["account"] == "john.admin"
     assert body["items"][0]["sysid"] == 1001
     assert body["items"][0]["request_id"] == "req-auth-beta"
+    assert body["items"][0]["stage"] == "eligibility"
+    assert body["items"][0]["detail"] == "eligibility:db_operational_error"
 
 
 def test_audit_logs_reject_invalid_sort_fields(client, admin_headers):

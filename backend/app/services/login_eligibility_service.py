@@ -6,6 +6,12 @@ def _normalize_code(value: str) -> str:
     return value.strip().upper()
 
 
+class EligibilityLookupError(RuntimeError):
+    def __init__(self, step: str) -> None:
+        self.step = step
+        super().__init__(step)
+
+
 class LoginEligibilityService:
     def __init__(
         self,
@@ -22,7 +28,17 @@ class LoginEligibilityService:
         }
 
     def is_eligible(self, *, sysid: int, tcode: str) -> bool:
-        return self.is_eligible_by_sysid(sysid) or self.is_allowed_by_tcode(tcode)
+        try:
+            if self.whitelist_repo.find_active_by_sysid(sysid) is not None:
+                return True
+        except Exception as exc:
+            raise EligibilityLookupError("whitelist") from exc
+        try:
+            if self.admin_repo.get_active_by_id(sysid) is not None:
+                return True
+        except Exception as exc:
+            raise EligibilityLookupError("admin") from exc
+        return self.is_allowed_by_tcode(tcode)
 
     def is_eligible_by_sysid(self, sysid: int) -> bool:
         if self.whitelist_repo.find_active_by_sysid(sysid) is not None:
