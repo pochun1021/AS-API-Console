@@ -89,6 +89,26 @@ describe("App public auth pages", () => {
     expect(await screen.findByText(/DataHub .*連線失敗|DataHub connection failed/, {}, { timeout: 10000 })).toBeInTheDocument();
   });
 
+  test.each([
+    ["Preview: Training incomplete", "TRAINING_INCOMPLETE"],
+    ["Preview: No sign-in access", "LOGIN_NOT_ELIGIBLE"],
+    ["Preview: Training list unavailable", "TRAINING_SERVICE_UNAVAILABLE"]
+  ])("previews %s without submitting a login", async (buttonName, errorCode) => {
+    const user = userEvent.setup();
+    provider.getLocalLoginDefaults.mockResolvedValue({
+      account: "default.user", name: "Default User", email: "default@example.com",
+      department: "QA", sysid: 990001, role: "user"
+    });
+    renderApp("/local-login");
+
+    await user.click(await screen.findByRole("button", { name: buttonName }));
+
+    expect(await screen.findByText("This is a test preview, not an actual sign-in result.")).toBeInTheDocument();
+    expect(screen.getByText(`Error code: ${errorCode}`)).toBeInTheDocument();
+    expect(provider.createLocalLoginSession).not.toHaveBeenCalled();
+    expect(provider.getCurrentUser).not.toHaveBeenCalled();
+  });
+
   test("does not call getCurrentUser on /login-coming-soon and renders public coming soon page", async () => {
     vi.spyOn(apiKeyGoLive, "isApiKeyApplicationLive").mockReturnValue(false);
     renderApp("/login-coming-soon");

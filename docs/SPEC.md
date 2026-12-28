@@ -573,7 +573,7 @@ Base path：`/main/api/v1`
 ### Auth Login Entry
 
 - 路徑前綴依 `APP_ENV`：`dev=/dev`、`test=/test`、`prod=/main`。
-- `GET {path_base}/login`：`dev/test` 導向公開的 `{path_base}/local-login` 表單；僅 `prod` 導向 FISA。`GET {path_base}/auth/local-login` 僅在 `dev/test` 回傳 `DEV_LOGIN_*` 預設值；`POST {path_base}/auth/local-login` 僅在 `dev/test` 接受表單身分與 `user|admin` 角色並建立 session，成功後前端導向 `{path_base}/announcements`。正式環境 redirect URI 為 `{APP_DOMAIN}/main/auth/callback`（若 `APP_DOMAIN` 已含 path base，不重複加入）。
+- `GET {path_base}/login`：`dev/test` 導向公開的 `{path_base}/local-login` 表單；僅 `prod` 導向 FISA。`GET {path_base}/auth/local-login` 僅在 `dev/test` 回傳 `DEV_LOGIN_*` 預設值；`POST {path_base}/auth/local-login` 僅在 `dev/test` 接受表單身分與 `user|admin` 角色並建立 session，成功後前端導向 `{path_base}/announcements`。本機登入預設值成功載入後，表單另提供 `TRAINING_INCOMPLETE`、`LOGIN_NOT_ELIGIBLE`、`TRAINING_SERVICE_UNAVAILABLE` 的登入拒絕頁預覽入口；預覽需明確標示為模擬，僅導向既有公開拒絕頁，不送出登入請求或建立 session。正式環境 redirect URI 為 `{APP_DOMAIN}/main/auth/callback`（若 `APP_DOMAIN` 已含 path base，不重複加入）。
 - `GET {path_base}/auth/callback`：僅 `prod` 接受 FISA callback；`dev/test` 回 `404`，不呼叫 FISA。FISA 不回傳 `state`；登入入口先在 session 建立一次性登入標記，callback 缺少該標記回 `422 OAUTH_LOGIN_NOT_STARTED`，缺 code 回 `422 OAUTH_CODE_MISSING`，token/identity 失敗回獨立 OAuth 錯誤；未完訓導向 `{path_base}/login-denied?error=TRAINING_INCOMPLETE`，DataHub 服務故障導向 `?error=TRAINING_SERVICE_UNAVAILABLE`，不符既有准入導向 `?error=LOGIN_NOT_ELIGIBLE`。成功才建立 session。
 - `GET {path_base}/api/v1/users/me` 依有效 auth context 提供身分；`POST {path_base}/logout` 清除 auth context 與 CSRF token。
 - `APP_ENV=prod` 必須使用非預設、非範例占位且至少 32 字元的 `SESSION_SECRET_KEY`；缺少或使用開發預設值時應在設定載入階段拒絕啟動，避免簽章 Session 被偽造。
@@ -1453,6 +1453,7 @@ Base path：`/main/api/v1`
 55. `{path_base}/login-denied` 必須是公開頁；登入失敗導向 `{path_base}/login-denied?error=LOGIN_NOT_ELIGIBLE` 時，使用者需可直接看到拒絕說明與返回登入操作，且不依賴 `GET {path_base}/api/v1/users/me` 成功。
 55A. API Key 正式上線前，使用者在公開頁點選登入後，前端於呼叫 `{path_base}/login` 前需先顯示公開的 `{path_base}/login-coming-soon` 提示頁；使用者明示點擊後才可真正前往登入入口。未登入使用者瀏覽 `{path_base}/` 或 `{path_base}/usage-examples` 時，不得自動顯示提示頁。登入成功後，`user` 與 `admin` 都需導向 `{path_base}/announcements`。
 55B. 正式 FISA 登入任一關卡失敗時，公開失敗頁需顯示固定關卡、子步驟、去敏原因分類、錯誤碼及 Request ID；DataHub 名單格式失敗須明示「未完訓名單 JSON 解析」、以 `list:schema` 開頭的固定分類（例如 `list:schema:missing_name`），並顯示「未完訓名單驗證暫時失敗」。資格資料查詢失敗須區分特殊人員名單與管理者名單查詢；兩者及職稱代碼皆未命中須明示三項比對結果。管理者登入稽核頁需顯示相同安全分類及關卡，且可依 Request ID 對照主機日誌；登入遭拒或稽核故障時不得保留舊 session，不得向未登入者揭露原始錯誤內容。
+55C. `dev/test` 本機登入頁在預設身分載入成功後，需提供未完訓、無登入權限及未完訓名單服務異常的拒絕頁預覽按鈕；點擊任一按鈕應顯示對應的公開拒絕畫面，不呼叫本機登入 API，也不建立 session，並讓使用者辨識這是模擬預覽。
 56. `GET {path_base}/api/v1/users/me` 需回傳目前使用者資料與 `csrf_token`；所有 `POST/PATCH` 端點在 session auth 模式下，缺少或錯誤 `X-CSRF-Token` 時需回傳 `403 FORBIDDEN`。
 57. 系統語言僅支援 `zh-TW`、`en`；DB 無偏好時，系統語言命中 `zh*` 顯示中文、命中 `en*` 顯示英文，其他語系 fallback 為英文，並需立即寫回 DB 作為初始偏好。
 58. `GET /main/api/v1/users/preferences/locale` 需回傳目前偏好（`zh-TW|en|null`）；`PATCH` 僅允許 `zh-TW|en`，成功後可立即由 `GET` 讀回。手動切換語言後，重新登入需沿用 DB 偏好，且導覽列、頁標題、按鈕、錯誤/提示訊息與 DataGrid locale 文案需隨語言切換更新。

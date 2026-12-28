@@ -21,6 +21,7 @@ export default function LocalLoginPage() {
   const navigate = useNavigate();
   const [identity, setIdentity] = useState(emptyIdentity);
   const [loading, setLoading] = useState(true);
+  const [previewAvailable, setPreviewAvailable] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -30,6 +31,7 @@ export default function LocalLoginPage() {
       .then((defaults) => {
         if (!cancelled) {
           setIdentity({ ...emptyIdentity, ...defaults, sysid: defaults.sysid == null ? "" : String(defaults.sysid) });
+          setPreviewAvailable(true);
         }
       })
       .catch(() => {
@@ -60,6 +62,12 @@ export default function LocalLoginPage() {
       setError(submitError?.payload?.error?.message || t("local_login_submit_failed"));
       setSubmitting(false);
     }
+  }
+
+  function previewDenial(errorCode, detail) {
+    const params = new URLSearchParams({ error: errorCode, preview: "1" });
+    if (detail) params.set("detail", detail);
+    navigate(`/login-denied?${params.toString()}`);
   }
 
   return (
@@ -93,6 +101,21 @@ export default function LocalLoginPage() {
               {submitting ? t("local_login_submitting") : t("local_login_submit")}
             </Button>
           </Stack>
+          {previewAvailable && (
+            <Stack component="section" spacing={1} sx={{ mt: 3 }} aria-label={t("local_login_preview_title")}>
+              <Typography variant="subtitle1" component="h2">{t("local_login_preview_title")}</Typography>
+              <Typography variant="body2" color="text.secondary">{t("local_login_preview_hint")}</Typography>
+              <Button type="button" variant="outlined" onClick={() => previewDenial("TRAINING_INCOMPLETE")}>
+                {t("local_login_preview_training_incomplete")}
+              </Button>
+              <Button type="button" variant="outlined" onClick={() => previewDenial("LOGIN_NOT_ELIGIBLE", "eligibility:no_match")}>
+                {t("local_login_preview_not_eligible")}
+              </Button>
+              <Button type="button" variant="outlined" onClick={() => previewDenial("TRAINING_SERVICE_UNAVAILABLE", "list:network")}>
+                {t("local_login_preview_training_unavailable")}
+              </Button>
+            </Stack>
+          )}
         </CardContent>
       </Card>
     </Box>

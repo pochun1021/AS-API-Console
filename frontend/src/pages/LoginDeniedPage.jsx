@@ -11,6 +11,7 @@ export default function LoginDeniedPage() {
   const diagnostic = getLoginDiagnostic(failure.code, searchParams.get("detail"));
   const substepKey = diagnostic?.stepKey || loginSubstepKey(failure.code);
   const requestId = safeRequestId(searchParams.get("request_id"));
+  const isPreview = searchParams.get("preview") === "1";
   const isEligibilityDenial = failure.code === "LOGIN_NOT_ELIGIBLE";
 
   return (
@@ -25,6 +26,7 @@ export default function LoginDeniedPage() {
       }}
     >
       <Stack spacing={2.5} sx={{ width: "100%", maxWidth: 640 }}>
+        {isPreview ? <Alert severity="info">{t("login_denied_preview_notice")}</Alert> : null}
         <Typography variant="h4" component="h1">
           {t(isEligibilityDenial ? "login_denied_title" : "login_error_title")}
         </Typography>
